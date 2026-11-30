@@ -1,0 +1,348 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+class DashboardController extends Controller
+{
+    private const TABLE_MONITORING = 'MONITORING_JAKARTA_DELUVION';
+    private const TABLE_LOCATIONS  = 'LOCATIONS_DELUVION';
+    private const TABLE_QOS        = 'QOS_DELUVION';
+    private const TABLE_AUDIT      = 'AUDIT_TRAIL_DELUVION';
+    private const TABLE_USERS      = 'USER_ACCESS';
+
+    private const HULU_NODE_ID     = '1';
+    private const HILIR_NODE_ID    = '2';
+
+    public function monitoring()
+    {
+        $payload = $this->getPamulangSensorData();
+
+        return view('monitoring', [
+            'latestHulu'  => $payload['hulu'],
+            'latestHilir' => $payload['hilir'],
+            'huluHistory' => $payload['huluHistory'],
+            'nodeHulu'    => $payload['nodeHulu'],
+            'nodeHilir'   => $payload['nodeHilir'],
+        ]);
+    }
+
+    public function monitoringData()
+    {
+        return response()->json($this->getPamulangSensorData());
+    }
+
+    private function getPamulangSensorData(): array
+    {
+        // 1. Ambil metadata koordinat & site dari LOCATIONS_DELUVION
+        $nodeHulu = DB::table(self::TABLE_LOCATIONS)
+            ->where('NODE_ID', self::HULU_NODE_ID)
+            ->first();
+
+        $nodeHilir = DB::table(self::TABLE_LOCATIONS)
+            ->where('NODE_ID', self::HILIR_NODE_ID)
+            ->first();
+
+        // 2. Ambil data sensor terbaru Hulu (NODE_ID = '1') & Hilir (NODE_ID = '2')
+        $latestHulu = DB::table(self::TABLE_MONITORING)
+            ->where('NODE_ID', self::HULU_NODE_ID)
+            ->orderByDesc('IDM')
+            ->first();
+
+        $latestHilir = DB::table(self::TABLE_MONITORING)
+            ->where('NODE_ID', self::HILIR_NODE_ID)
+            ->orderByDesc('IDM')
+            ->first();
+
+        // 3. Ambil 10 riwayat data terakhir Hulu untuk grafik prediksi
+        $huluHistory = DB::table(self::TABLE_MONITORING)
+            ->where('NODE_ID', self::HULU_NODE_ID)
+            ->orderByDesc('IDM')
+            ->limit(10)
+            ->get()
+            ->reverse()
+            ->values();
+
+        return [
+            'hulu'        => $latestHulu,
+            'hilir'       => $latestHilir,
+            'huluHistory' => $huluHistory,
+            'nodeHulu'    => $nodeHulu,
+            'nodeHilir'   => $nodeHilir,
+        ];
+    }
+
+    public function locationDetail($slug)
+    {
+        return view('tasks.location', compact('slug'));
+    }
+
+    public function devices()
+    {
+        return view('tasks.devices');
+    }
+
+    public function devicesData()
+    {
+        // 1. Master daftar perangkat murni dari LOCATIONS_DELUVION
+        $locations = DB::table(self::TABLE_LOCATIONS)
+            ->orderBy('NODE_ID')
+            ->get();
+
+        // Batas toleransi 5 menit terakhir (WIB)
+        $cutoffTime = now('Asia/Jakarta')->subMinutes(5)->toDateTimeString();
+
+        $nodes = $locations->map(function ($loc) use ($cutoffTime) {
+            $nodeId = (string) $loc->NODE_ID;
+
+            // 2. Ambil data monitoring terbaru untuk node ini
+            $latestLog = DB::table(self::TABLE_MONITORING)
+                ->where('NODE_ID', $nodeId)
+                ->orderByDesc('IDM')
+                ->first();
+
+            // 3. Cek apakah log terbaru masuk dalam selang 5 menit terakhir
+            $lastTime = $latestLog->TIME_RAN ?? $latestLog->TIME_RAB ?? $latestLog->TIME_STE ?? null;
+            $isRecent = $lastTime && ($lastTime >= $cutoffTime);
+
+            return [
+                'NODE_ID'         => $nodeId,
+                'SITE'            => $loc->SITE ?? null,
+                'LOCATION'        => $loc->LOCATION ?? null,
+                'LATITUDE'        => $loc->LATITUDE ?? null,
+                'LONGITUDE'       => $loc->LONGITUDE ?? null,
+                'IDM'             => $latestLog->IDM ?? null,
+                'TIME_RAB'        => $latestLog->TIME_RAB ?? null,
+                'TIME_RAN'        => $latestLog->TIME_RAN ?? null,
+                'TIME_STE'        => $latestLog->TIME_STE ?? null,
+                'WATER_LEVEL'     => $latestLog->WATER_LEVEL ?? null,
+                'WATER_FLOW'      => $latestLog->WATER_FLOW ?? null,
+                'RAIN_OMBROMETER' => $latestLog->RAIN_OMBROMETER ?? null,
+                'WIND_ANEMOMETER' => $latestLog->WIND_ANEMOMETER ?? null,
+                'WATER_STATUS'    => $latestLog->WATER_STATUS ?? null,
+                'SIRINE_STATUS'   => isset($latestLog->SIRINE_STATUS) ? (bool) $latestLog->SIRINE_STATUS : null,
+                'CAM_MONITOR'     => $latestLog->CAM_MONITOR ?? null,
+                'SYNC_STATUS'     => $latestLog->SYNC_STATUS ?? null,
+                'BATTERY'         => $latestLog->BATTERY ?? null,
+                'SENSOR_ACTIVE'   => [
+                    'WATER_LEVEL'     => $isRecent && isset($latestLog->WATER_LEVEL),
+                    'WATER_FLOW'      => $isRecent && isset($latestLog->WATER_FLOW),
+                    'RAIN_OMBROMETER' => $isRecent && isset($latestLog->RAIN_OMBROMETER),
+                    'WIND_ANEMOMETER' => $isRecent && isset($latestLog->WIND_ANEMOMETER),
+                    'SIRINE_STATUS'   => $isRecent && isset($latestLog->SIRINE_STATUS),
+                ],
+            ];
+        })->values();
+
+        return response()->json([
+            'nodes' => $nodes,
+        ]);
+    }
+
+public function storeDevice(Request $request)
+{
+    $validated = $request->validate([
+        'site'      => ['required', 'string', 'max:50'],
+        'location'  => ['required', 'string', 'max:255'],
+        'latitude'  => ['nullable', 'string', 'max:50'],
+        'longitude' => ['nullable', 'string', 'max:50'],
+    ]);
+
+    // Auto-generate NODE_ID berikutnya (1, 2, 3, ...)
+    $maxNodeId = DB::table(self::TABLE_LOCATIONS)
+        ->selectRaw('COALESCE(MAX(CAST("NODE_ID" AS INTEGER)), 0) as max_id')
+        ->value('max_id');
+
+    $nextNodeId = (string) (((int) $maxNodeId) + 1);
+    $site       = trim($validated['site']);
+    $location   = trim($validated['location']);
+    $latitude   = isset($validated['latitude']) && trim($validated['latitude']) !== ''
+        ? trim($validated['latitude'])
+        : null;
+    $longitude  = isset($validated['longitude']) && trim($validated['longitude']) !== ''
+        ? trim($validated['longitude'])
+        : null;
+
+    try {
+        DB::table(self::TABLE_LOCATIONS)->insert([
+            'NODE_ID'   => $nextNodeId,
+            'SITE'      => $site,
+            'LOCATION'  => $location,
+            'LATITUDE'  => $latitude,
+            'LONGITUDE' => $longitude,
+        ]);
+    } catch (\Throwable $e) {
+        return response()->json([
+            'message' => 'Gagal menyimpan ke database: ' . $e->getMessage(),
+        ], 500);
+    }
+
+    // Catat ke AUDIT_TRAIL_DELUVION
+    try {
+        $nowWib        = now('Asia/Jakarta')->toDateTimeString();
+        $adminUsername = $request->session()->get('username', 'Admin');
+
+        DB::table(self::TABLE_AUDIT)->insert([
+            'lastUpdated'     => $nowWib,
+            'affected_column' => self::TABLE_LOCATIONS,
+            'affected_field'  => 'INSERT',
+            'editedBy'        => $request->session()->get('user_id') ?: null,
+            'notes'           => "Admin ({$adminUsername}) menambahkan perangkat baru Node {$nextNodeId} - Site {$site} ({$location})",
+        ]);
+    } catch (\Throwable $e) {
+        // Abaikan error log sekunder
+    }
+
+    return response()->json([
+        'node_id' => $nextNodeId,
+        'message' => "Perangkat baru berhasil ditambahkan dengan Node ID {$nextNodeId}.",
+    ]);
+}
+
+    public function toggleSirene(Request $request, string $nodeId)
+    {
+        $latestLog = DB::table(self::TABLE_MONITORING)
+            ->where('NODE_ID', $nodeId)
+            ->orderByDesc('IDM')
+            ->first();
+
+        $nowWib = now('Asia/Jakarta')->toDateTimeString();
+
+        if ($latestLog) {
+            $newState = !((bool) ($latestLog->SIRINE_STATUS ?? false));
+
+            DB::table(self::TABLE_MONITORING)
+                ->where('IDM', $latestLog->IDM)
+                ->update([
+                    'SIRINE_STATUS' => $newState,
+                ]);
+        } else {
+            $newState = true;
+
+            DB::table(self::TABLE_MONITORING)->insert([
+                'NODE_ID'         => $nodeId,
+                'TIME_RAN'        => $nowWib,
+                'TIME_RAB'        => $nowWib,
+                'EXTRACTED'       => $nowWib,
+                'WATER_LEVEL'     => 0,
+                'WATER_FLOW'      => 0,
+                'RAIN_OMBROMETER' => 0,
+                'WIND_ANEMOMETER' => 0,
+                'WATER_STATUS'    => 'AMAN',
+                'SIRINE_STATUS'   => $newState,
+                'SYNC_STATUS'     => 'MANUAL_SIREN',
+            ]);
+        }
+
+        // Catat perubahan sirine ke AUDIT_TRAIL_DELUVION
+        try {
+            $adminUsername = $request->session()->get('username', 'Admin');
+            $statusLabel   = $newState ? 'MENYALA (ON)' : 'MATI (OFF)';
+
+            DB::table(self::TABLE_AUDIT)->insert([
+                'lastUpdated'     => $nowWib,
+                'affected_column' => self::TABLE_MONITORING,
+                'affected_field'  => 'SIRINE_STATUS',
+                'editedBy'        => $request->session()->get('user_id') ?: null,
+                'notes'           => "Admin ({$adminUsername}) mengubah status Sirine Node {$nodeId} menjadi {$statusLabel}",
+            ]);
+        } catch (\Throwable $e) {
+            // Abaikan error log sekunder
+        }
+
+        return response()->json([
+            'node_id'       => $nodeId,
+            'sirine_status' => $newState,
+            'message'       => $newState
+                ? "Sirine Node {$nodeId} berhasil DINYALAKAN."
+                : "Sirine Node {$nodeId} berhasil DIMATIKAN.",
+        ]);
+    }
+
+    public function qos()
+    {
+        return view('tasks.qos');
+    }
+
+    public function qosData()
+    {
+        $locations = DB::table(self::TABLE_LOCATIONS)
+            ->orderBy('NODE_ID')
+            ->get();
+
+        $qosLogs = collect();
+
+        try {
+            $qosLogs = DB::table(self::TABLE_QOS)
+                ->orderByDesc('ID')
+                ->limit(200)
+                ->get();
+        } catch (\Throwable $e) {
+            try {
+                $qosLogs = DB::table(self::TABLE_QOS)
+                    ->limit(200)
+                    ->get();
+            } catch (\Throwable $inner) {
+                $qosLogs = collect();
+            }
+        }
+
+        return response()->json([
+            'locations' => $locations,
+            'qos'       => $qosLogs,
+        ]);
+    }
+
+    public function logs()
+    {
+        return view('tasks.logs');
+    }
+
+    public function logsData()
+    {
+        $locations = DB::table(self::TABLE_LOCATIONS)
+            ->orderBy('NODE_ID')
+            ->get();
+
+        // 1. Ambil riwayat sensor & kamera dari MONITORING_JAKARTA_DELUVION
+        $sensorLogs = DB::table(self::TABLE_MONITORING)
+            ->orderByDesc('IDM')
+            ->limit(200)
+            ->get();
+
+        // 2. Ambil riwayat aktivitas admin dari AUDIT_TRAIL_DELUVION + nama admin dari USER_ACCESS
+        $webLogs = collect();
+        try {
+            $webLogs = DB::table(self::TABLE_AUDIT)
+                ->leftJoin(
+                    self::TABLE_USERS,
+                    self::TABLE_AUDIT . '.editedBy',
+                    '=',
+                    self::TABLE_USERS . '.USER_ID'
+                )
+                ->select([
+                    self::TABLE_AUDIT . '.ID_AUDIT',
+                    self::TABLE_AUDIT . '.lastUpdated',
+                    self::TABLE_AUDIT . '.affected_column',
+                    self::TABLE_AUDIT . '.affected_field',
+                    self::TABLE_AUDIT . '.editedBy',
+                    self::TABLE_AUDIT . '.notes',
+                    self::TABLE_USERS . '.USERNAME',
+                    self::TABLE_USERS . '.USER_ROLE',
+                ])
+                ->orderByDesc(self::TABLE_AUDIT . '.ID_AUDIT')
+                ->limit(200)
+                ->get();
+        } catch (\Throwable $e) {
+            $webLogs = collect();
+        }
+
+        return response()->json([
+            'locations'  => $locations,
+            'sensorLogs' => $sensorLogs,
+            'webLogs'    => $webLogs,
+        ]);
+    }
+}
