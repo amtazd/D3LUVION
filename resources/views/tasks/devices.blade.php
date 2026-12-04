@@ -492,12 +492,12 @@
         <form id="addDeviceForm">
             <div class="form-grid-2">
                 <div class="form-group">
-                    <label for="newSite">Nomor Situs (SITE) <span class="req">*</span></label>
+                    <label for="newSite">Situs (SITE) <span class="req">*</span></label>
                     <input type="number" id="newSite" name="site" class="form-control" placeholder="Contoh: 1" min="1" required>
                 </div>
 
                 <div class="form-group">
-                    <label for="newLocation">Nama Lokasi (Judul Card) <span class="req">*</span></label>
+                    <label for="newLocation">Kota Penempatan (Judul Card) <span class="req">*</span></label>
                     <input type="text" id="newLocation" name="location" class="form-control" placeholder="Contoh: PNJ" required>
                 </div>
             </div>

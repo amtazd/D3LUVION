@@ -1,8 +1,12 @@
 @extends('layouts.app')
 
-@section('title', $nodeHilir->LOCATION ?? 'BPI PAMULANG')
+@section('title', $nodeHilir->REGION ?? 'BPI PAMULANG')
 
 @section('content')
+@php
+    $isStaffLoggedIn = session()->has('user_id');
+@endphp
+
 <style>
     /* Medium Compact Layout */
     .dashboard-grid {
@@ -97,6 +101,11 @@
         gap: 12px !important;
         margin-bottom: 8px !important;
     }
+
+    /* Item lokasi mode read-only (publik) */
+    .location-item.readonly-item {
+        cursor: default;
+    }
 </style>
 
 <div class="dashboard-grid">
@@ -107,7 +116,7 @@
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 8px;">
             <div class="status-card interactive-card">
                 <div>
-                    <h2>{{ $nodeHulu->LOCATION ?? 'Setu Pamulang' }}</h2>
+                    <h2>{{ $nodeHulu->REGION ?? 'Setu Pamulang' }}</h2>
                     <p>Hulu{{ isset($nodeHulu->SITE) ? ' • Site ' . $nodeHulu->SITE : '' }}</p>
                     <div class="status-meta-row">
                         <div class="online-badge" id="huluOnlineBadge">🟡 MEMUAT</div>
@@ -119,7 +128,7 @@
 
             <div class="status-card interactive-card">
                 <div>
-                    <h2>{{ $nodeHilir->LOCATION ?? 'BPI PAMULANG' }}</h2>
+                    <h2>{{ $nodeHilir->REGION ?? 'BPI PAMULANG' }}</h2>
                     <p>Hilir{{ isset($nodeHilir->SITE) ? ' • Site ' . $nodeHilir->SITE : '' }}</p>
                     <div class="status-meta-row">
                         <div class="online-badge" id="hilirOnlineBadge">🟡 MEMUAT</div>
@@ -256,17 +265,18 @@
 
     <!-- Side Column -->
     <div class="side-column">
-        <!-- Lokasi Lain (Dinamis dari LOCATIONS_DELUVION) -->
+        <!-- Lokasi Lain (Dinamis dari LOCATIONS_DELUVION kolom REGION) -->
         <div class="widget-card">
             <h3 class="section-title">Lokasi lain</h3>
 
             <div class="location-list">
                 @forelse(($otherLocations ?? []) as $loc)
                     @php
-                        $locName = $loc->LOCATION ?: ('Node ' . $loc->NODE_ID);
+                        $locName = $loc->REGION ?: ('Node ' . $loc->NODE_ID);
                         $locSlug = \Illuminate\Support\Str::slug($locName);
                     @endphp
-                    <div class="location-item interactive-card" onclick="window.location.href='{{ route('location.detail', $locSlug) }}'">
+                    <div class="location-item interactive-card {{ !$isStaffLoggedIn ? 'readonly-item' : '' }}"
+                         @if($isStaffLoggedIn) onclick="window.location.href='{{ route('location.detail', $locSlug) }}'" @endif>
                         <div class="location-icon"><i class="fas fa-map-marker-alt"></i></div>
 
                         <div class="location-info">
@@ -275,21 +285,23 @@
                         </div>
                     </div>
                 @empty
-                    <div class="location-item interactive-card" onclick="window.location.href='{{ route('location.detail', 'puri-cinere') }}'">
+                    <div class="location-item interactive-card {{ !$isStaffLoggedIn ? 'readonly-item' : '' }}"
+                         @if($isStaffLoggedIn) onclick="window.location.href='{{ route('location.detail', 'puri-cinere') }}'" @endif>
                         <div class="location-icon"><i class="fas fa-map-marker-alt"></i></div>
 
                         <div class="location-info">
                             <h4>Puri Cinere Hijau</h4>
-                            <p>Klik untuk melihat detail sensor</p>
+                            <p>{{ $isStaffLoggedIn ? 'Klik untuk melihat detail sensor' : 'Titik pantau aktif' }}</p>
                         </div>
                     </div>
 
-                    <div class="location-item interactive-card" onclick="window.location.href='{{ route('location.detail', 'permata-depok') }}'">
+                    <div class="location-item interactive-card {{ !$isStaffLoggedIn ? 'readonly-item' : '' }}"
+                         @if($isStaffLoggedIn) onclick="window.location.href='{{ route('location.detail', 'permata-depok') }}'" @endif>
                         <div class="location-icon"><i class="fas fa-map-marker-alt"></i></div>
 
                         <div class="location-info">
                             <h4>Permata Depok Sektor Nilam</h4>
-                            <p>Klik untuk melihat detail sensor</p>
+                            <p>{{ $isStaffLoggedIn ? 'Klik untuk melihat detail sensor' : 'Titik pantau aktif' }}</p>
                         </div>
                     </div>
                 @endforelse
@@ -504,7 +516,6 @@
         badge.innerHTML = `<i class="fas ${icon}"></i> ${pct}%`;
     }
 
-    // Jika node online tapi sensor individual tidak mengirim data (null/kosong), tampilkan OFF berwarna merah
     function setSensorValue(element, value, unit, isNodeOnline) {
         if (!element) return;
 
@@ -590,7 +601,6 @@
         const isHuluOnline = isLogOnline(latestHuluLog);
         const isHilirOnline = isLogOnline(latestHilirLog);
 
-        // Mapping kolom Supabase MONITORING_JAKARTA_DELUVION
         setSensorValue(huluLevel, latestHuluLog?.WATER_LEVEL, " cm", isHuluOnline);
         setSensorValue(huluFlow, latestHuluLog?.WATER_FLOW, " L/min", isHuluOnline);
         setSensorValue(document.getElementById("huluRain"), latestHuluLog?.RAIN_OMBROMETER, "", isHuluOnline);
@@ -617,7 +627,8 @@
         renderHistoryChart(huluHistory);
     }
 
-    const monitoringDataUrl = "{{ route('monitoring.data') }}";
+    // URL endpoint otomatis menyesuaikan status login staf vs publik
+    const monitoringDataUrl = "{{ $isStaffLoggedIn ? route('monitoring.data') : route('public.monitoring.data') }}";
 
     async function fetchMonitoringData() {
         try {
@@ -660,12 +671,12 @@
             attribution: "© OpenStreetMap"
         }).addTo(leafletMap);
 
-        const huluLabel = nodeHuluData?.LOCATION
-            ? `${nodeHuluData.LOCATION} (Site ${nodeHuluData.SITE ?? '-'})`
+        const huluLabel = nodeHuluData?.REGION
+            ? `${nodeHuluData.REGION} (Site ${nodeHuluData.SITE ?? '-'})`
             : (nodeHuluData?.SITE ? `Site ${nodeHuluData.SITE}` : 'Node Hulu');
 
-        const hilirLabel = nodeHilirData?.LOCATION
-            ? `${nodeHilirData.LOCATION} (Site ${nodeHilirData.SITE ?? '-'})`
+        const hilirLabel = nodeHilirData?.REGION
+            ? `${nodeHilirData.REGION} (Site ${nodeHilirData.SITE ?? '-'})`
             : (nodeHilirData?.SITE ? `Site ${nodeHilirData.SITE}` : 'Node Hilir');
 
         const huluMarker = L.circleMarker(huluCoords, {

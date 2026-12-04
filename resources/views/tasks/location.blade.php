@@ -488,7 +488,7 @@
     <div class="devices-page-header">
         <div>
             <h2 class="section-title">Pusat Manajemen Sensor & Perangkat</h2>
-            <p>Data perangkat dari LOCATIONS_DELUVION dan pembacaan terbaru MONITORING_JAKARTA_DELUVION.</p>
+            <p>Data perangkat dari LOCATIONS_DELUVION dan pembacaan terbaru RECORDS_MONITORING_DELUVION.</p>
         </div>
 
         <button type="button" class="add-device-top-btn" id="addDeviceBtn">
@@ -569,7 +569,7 @@
                                 Sirine Manual Darurat
                             </h4>
                             <p style="margin: 0; font-size: 12px; color: var(--text-secondary);">
-                                Mengubah nilai SIRINE_STATUS pada baris terbaru MONITORING_JAKARTA_DELUVION.
+                                Mengubah nilai SIRINE_STATUS pada baris terbaru RECORDS_MONITORING_DELUVION.
                             </p>
                         </div>
 
@@ -592,7 +592,7 @@
 
         <div class="modal-note">
             Menambahkan node baru ke tabel <strong>LOCATIONS_DELUVION</strong> dan inisialisasi data awal ke
-            <strong>MONITORING_JAKARTA_DELUVION</strong>.
+            <strong>RECORDS_MONITORING_DELUVION</strong>.
         </div>
 
         <form id="addDeviceForm">
