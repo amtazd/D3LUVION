@@ -49,6 +49,42 @@
             display: inline-flex;
         }
 
+        /* Tampilan full-width tanpa sidebar untuk mode publik */
+        .main-wrapper.no-sidebar {
+            margin-left: 0 !important;
+            width: 100% !important;
+        }
+
+        .public-brand-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            font-weight: 800;
+            font-size: 15px;
+            color: var(--primary-blue, #2563eb);
+            letter-spacing: 0.5px;
+        }
+
+        .public-login-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            background: var(--primary-blue, #2563eb);
+            color: #ffffff;
+            font-size: 14px;
+            font-weight: 600;
+            padding: 10px 18px;
+            border-radius: 10px;
+            text-decoration: none;
+            transition: opacity 0.2s ease, transform 0.15s ease;
+            box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
+        }
+
+        .public-login-btn:hover {
+            opacity: 0.92;
+            transform: translateY(-1px);
+        }
+
         @media (max-width: 1024px) {
             body {
                 overflow-x: hidden;
@@ -169,12 +205,18 @@
                 right: 0;
                 min-width: 190px;
             }
+
+            .public-login-btn {
+                padding: 8px 12px;
+                font-size: 13px;
+            }
         }
     </style>
 </head>
 
 <body>
     @php
+        $isStaffLoggedIn = session()->has('user_id');
         $adminName = session('username', 'Admin');
         $adminRole = session('user_role', 'Pengelola');
 
@@ -196,102 +238,118 @@
         }
     @endphp
 
-    <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+    {{-- Sidebar hanya dirender jika staf sudah login --}}
+    @if($isStaffLoggedIn)
+        <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
 
-    <!-- Sidebar -->
-    <aside class="sidebar" id="sidebar">
-        <div class="sidebar-logo">
-            DL&middot;VN
-        </div>
-
-        <nav class="sidebar-nav">
-            <a href="{{ route('monitoring') }}" class="nav-item {{ request()->routeIs('monitoring') ? 'active' : '' }}">
-                <i class="fas fa-home"></i> Monitoring
-            </a>
-
-            <a href="{{ route('maintenance') }}" class="nav-item {{ request()->routeIs('maintenance') ? 'active' : '' }}">
-                <i class="far fa-calendar-alt"></i> Jadwal Pemeliharaan
-            </a>
-
-            <a href="{{ route('devices') }}" class="nav-item {{ request()->routeIs('devices') ? 'active' : '' }}">
-                <i class="fas fa-microchip"></i> Perangkat
-            </a>
-
-            <a href="{{ route('qos') }}" class="nav-item {{ request()->routeIs('qos') ? 'active' : '' }}">
-                <i class="fas fa-network-wired"></i> Kualitas Jaringan
-            </a>
-
-            <a href="{{ route('logs') }}" class="nav-item {{ request()->routeIs('logs') ? 'active' : '' }}">
-                <i class="far fa-comment-dots"></i> Aktivitas Log
-            </a>
-
-            <a href="{{ route('settings') }}" class="nav-item {{ request()->routeIs('settings') ? 'active' : '' }}">
-                <i class="fas fa-cog"></i> Pengaturan
-            </a>
-        </nav>
-
-        <div class="sidebar-footer">
-            <div style="font-size: 10px; font-weight: bold; color: var(--primary-blue); margin-bottom: 8px;">
-                SISTEM LOG
+        <!-- Sidebar -->
+        <aside class="sidebar" id="sidebar">
+            <div class="sidebar-logo">
+                DL&middot;VN
             </div>
 
-            <button class="export-btn" type="button">
-                Ekspor Data
-                <i class="fas fa-arrow-right" style="color: var(--primary-blue); background: #e0e7ff; padding: 4px; border-radius: 4px;"></i>
-            </button>
-        </div>
-    </aside>
+            <nav class="sidebar-nav">
+                <a href="{{ route('monitoring') }}" class="nav-item {{ request()->routeIs('monitoring') ? 'active' : '' }}">
+                    <i class="fas fa-home"></i> Monitoring
+                </a>
+
+                <a href="{{ route('maintenance') }}" class="nav-item {{ request()->routeIs('maintenance') ? 'active' : '' }}">
+                    <i class="far fa-calendar-alt"></i> Jadwal Pemeliharaan
+                </a>
+
+                <a href="{{ route('devices') }}" class="nav-item {{ request()->routeIs('devices') ? 'active' : '' }}">
+                    <i class="fas fa-microchip"></i> Perangkat
+                </a>
+
+                <a href="{{ route('qos') }}" class="nav-item {{ request()->routeIs('qos') ? 'active' : '' }}">
+                    <i class="fas fa-network-wired"></i> Kualitas Jaringan
+                </a>
+
+                <a href="{{ route('logs') }}" class="nav-item {{ request()->routeIs('logs') ? 'active' : '' }}">
+                    <i class="far fa-comment-dots"></i> Aktivitas Log
+                </a>
+
+                <a href="{{ route('settings') }}" class="nav-item {{ request()->routeIs('settings') ? 'active' : '' }}">
+                    <i class="fas fa-cog"></i> Pengaturan
+                </a>
+            </nav>
+
+            <div class="sidebar-footer">
+                <div style="font-size: 10px; font-weight: bold; color: var(--primary-blue); margin-bottom: 8px;">
+                    SISTEM LOG
+                </div>
+
+                <button class="export-btn" type="button">
+                    Ekspor Data
+                    <i class="fas fa-arrow-right" style="color: var(--primary-blue); background: #e0e7ff; padding: 4px; border-radius: 4px;"></i>
+                </button>
+            </div>
+        </aside>
+    @endif
 
     <!-- Main Content -->
-    <main class="main-wrapper">
+    <main class="main-wrapper {{ !$isStaffLoggedIn ? 'no-sidebar' : '' }}">
         <!-- Topbar -->
         <header class="topbar" style="padding-top: 24px; height: 96px;">
-            <button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Buka menu">
-                <i class="fas fa-bars"></i>
-            </button>
+            @if($isStaffLoggedIn)
+                <button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Buka menu">
+                    <i class="fas fa-bars"></i>
+                </button>
+            @endif
 
             <div class="greeting">
-                <p>Hello {{ e($adminName) }}, welcome back!</p>
+                @if($isStaffLoggedIn)
+                    <p>Hello {{ e($adminName) }}, welcome back!</p>
+                @else
+                    <p><span class="public-brand-badge">DL&middot;VN</span> &bull; Flood Monitoring System (Publik)</p>
+                @endif
                 <h1>@yield('title', 'Dashboard')</h1>
             </div>
 
             <div class="topbar-right">
-                <div class="notification-btn">
-                    <i class="far fa-bell"></i>
-                    <div class="notification-dot"></div>
-                </div>
-
-                <div class="user-profile" onclick="toggleDropdown(event)">
-                    <div class="avatar">{{ e($initials) }}</div>
-
-                    <div class="user-info">
-                        <div class="name">{{ e($adminName) }}</div>
-                        <div class="role">{{ e($adminRole) }}</div>
+                @if($isStaffLoggedIn)
+                    <div class="notification-btn">
+                        <i class="far fa-bell"></i>
+                        <div class="notification-dot"></div>
                     </div>
 
-                    <i class="fas fa-chevron-down desktop-only" style="color: var(--text-secondary); font-size: 12px;"></i>
+                    <div class="user-profile" onclick="toggleDropdown(event)">
+                        <div class="avatar">{{ e($initials) }}</div>
 
-                    <!-- Dropdown Menu -->
-                    <div class="dropdown-menu" id="profileDropdown">
-                        <a href="{{ route('settings') }}" class="dropdown-item">
-                            <i class="fas fa-user"></i> Profil Admin
-                        </a>
+                        <div class="user-info">
+                            <div class="name">{{ e($adminName) }}</div>
+                            <div class="role">{{ e($adminRole) }}</div>
+                        </div>
 
-                        <a href="{{ route('settings') }}" class="dropdown-item">
-                            <i class="fas fa-cog"></i> Pengaturan
-                        </a>
+                        <i class="fas fa-chevron-down desktop-only" style="color: var(--text-secondary); font-size: 12px;"></i>
 
-                        <hr style="margin: 0; border: none; border-top: 1px solid var(--border-color);">
+                        <!-- Dropdown Menu -->
+                        <div class="dropdown-menu" id="profileDropdown">
+                            <a href="{{ route('settings') }}" class="dropdown-item">
+                                <i class="fas fa-user"></i> Profil Admin
+                            </a>
 
-                        <form method="POST" action="{{ route('logout') }}" id="logoutForm" style="margin: 0;">
-                            @csrf
+                            <a href="{{ route('settings') }}" class="dropdown-item">
+                                <i class="fas fa-cog"></i> Pengaturan
+                            </a>
 
-                            <button type="submit" class="dropdown-item text-danger" style="width: 100%; border: none; background: transparent; text-align: left; cursor: pointer;">
-                                <i class="fas fa-sign-out-alt"></i> Keluar
-                            </button>
-                        </form>
+                            <hr style="margin: 0; border: none; border-top: 1px solid var(--border-color);">
+
+                            <form method="POST" action="{{ route('logout') }}" id="logoutForm" style="margin: 0;">
+                                @csrf
+
+                                <button type="submit" class="dropdown-item text-danger" style="width: 100%; border: none; background: transparent; text-align: left; cursor: pointer;">
+                                    <i class="fas fa-sign-out-alt"></i> Keluar
+                                </button>
+                            </form>
+                        </div>
                     </div>
-                </div>
+                @else
+                    <a href="{{ route('login') }}" class="public-login-btn">
+                        <i class="fas fa-sign-in-alt"></i>
+                        <span>Login Staf</span>
+                    </a>
+                @endif
             </div>
         </header>
 

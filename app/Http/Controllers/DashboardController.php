@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\DB;
 
 class DashboardController extends Controller
 {
-    private const TABLE_MONITORING = 'MONITORING_JAKARTA_DELUVION';
+    private const TABLE_MONITORING = 'RECORDS_MONITORING_DELUVION';
     private const TABLE_LOCATIONS  = 'LOCATIONS_DELUVION';
     private const TABLE_QOS        = 'QOS_DELUVION';
     private const TABLE_AUDIT      = 'AUDIT_TRAIL_DELUVION';
@@ -21,11 +21,12 @@ class DashboardController extends Controller
         $payload = $this->getPamulangSensorData();
 
         return view('monitoring', [
-            'latestHulu'  => $payload['hulu'],
-            'latestHilir' => $payload['hilir'],
-            'huluHistory' => $payload['huluHistory'],
-            'nodeHulu'    => $payload['nodeHulu'],
-            'nodeHilir'   => $payload['nodeHilir'],
+            'latestHulu'     => $payload['hulu'],
+            'latestHilir'    => $payload['hilir'],
+            'huluHistory'    => $payload['huluHistory'],
+            'nodeHulu'       => $payload['nodeHulu'],
+            'nodeHilir'      => $payload['nodeHilir'],
+            'otherLocations' => $payload['otherLocations'],
         ]);
     }
 
@@ -44,6 +45,12 @@ class DashboardController extends Controller
         $nodeHilir = DB::table(self::TABLE_LOCATIONS)
             ->where('NODE_ID', self::HILIR_NODE_ID)
             ->first();
+
+        // Ambil lokasi lain selain Node 1 & Node 2
+        $otherLocations = DB::table(self::TABLE_LOCATIONS)
+            ->whereNotIn('NODE_ID', [self::HULU_NODE_ID, self::HILIR_NODE_ID])
+            ->orderBy('NODE_ID')
+            ->get();
 
         // 2. Ambil data sensor terbaru Hulu (NODE_ID = '1') & Hilir (NODE_ID = '2')
         $latestHulu = DB::table(self::TABLE_MONITORING)
@@ -66,11 +73,12 @@ class DashboardController extends Controller
             ->values();
 
         return [
-            'hulu'        => $latestHulu,
-            'hilir'       => $latestHilir,
-            'huluHistory' => $huluHistory,
-            'nodeHulu'    => $nodeHulu,
-            'nodeHilir'   => $nodeHilir,
+            'hulu'           => $latestHulu,
+            'hilir'          => $latestHilir,
+            'huluHistory'    => $huluHistory,
+            'nodeHulu'       => $nodeHulu,
+            'nodeHilir'      => $nodeHilir,
+            'otherLocations' => $otherLocations,
         ];
     }
 
@@ -110,7 +118,7 @@ class DashboardController extends Controller
             return [
                 'NODE_ID'         => $nodeId,
                 'SITE'            => $loc->SITE ?? null,
-                'LOCATION'        => $loc->LOCATION ?? null,
+                'REGION'          => $loc->REGION ?? null,
                 'LATITUDE'        => $loc->LATITUDE ?? null,
                 'LONGITUDE'       => $loc->LONGITUDE ?? null,
                 'IDM'             => $latestLog->IDM ?? null,
@@ -141,65 +149,65 @@ class DashboardController extends Controller
         ]);
     }
 
-public function storeDevice(Request $request)
-{
-    $validated = $request->validate([
-        'site'      => ['required', 'string', 'max:50'],
-        'location'  => ['required', 'string', 'max:255'],
-        'latitude'  => ['nullable', 'string', 'max:50'],
-        'longitude' => ['nullable', 'string', 'max:50'],
-    ]);
-
-    // Auto-generate NODE_ID berikutnya (1, 2, 3, ...)
-    $maxNodeId = DB::table(self::TABLE_LOCATIONS)
-        ->selectRaw('COALESCE(MAX(CAST("NODE_ID" AS INTEGER)), 0) as max_id')
-        ->value('max_id');
-
-    $nextNodeId = (string) (((int) $maxNodeId) + 1);
-    $site       = trim($validated['site']);
-    $location   = trim($validated['location']);
-    $latitude   = isset($validated['latitude']) && trim($validated['latitude']) !== ''
-        ? trim($validated['latitude'])
-        : null;
-    $longitude  = isset($validated['longitude']) && trim($validated['longitude']) !== ''
-        ? trim($validated['longitude'])
-        : null;
-
-    try {
-        DB::table(self::TABLE_LOCATIONS)->insert([
-            'NODE_ID'   => $nextNodeId,
-            'SITE'      => $site,
-            'LOCATION'  => $location,
-            'LATITUDE'  => $latitude,
-            'LONGITUDE' => $longitude,
+    public function storeDevice(Request $request)
+    {
+        $validated = $request->validate([
+            'site'      => ['required', 'string', 'max:50'],
+            'region'    => ['required', 'string', 'max:255'],
+            'latitude'  => ['nullable', 'string', 'max:50'],
+            'longitude' => ['nullable', 'string', 'max:50'],
         ]);
-    } catch (\Throwable $e) {
+
+        // Auto-generate NODE_ID berikutnya (1, 2, 3, ...)
+        $maxNodeId = DB::table(self::TABLE_LOCATIONS)
+            ->selectRaw('COALESCE(MAX(CAST("NODE_ID" AS INTEGER)), 0) as max_id')
+            ->value('max_id');
+
+        $nextNodeId = (string) (((int) $maxNodeId) + 1);
+        $site       = trim($validated['site']);
+        $region     = trim($validated['region']);
+        $latitude   = isset($validated['latitude']) && trim($validated['latitude']) !== ''
+            ? trim($validated['latitude'])
+            : null;
+        $longitude  = isset($validated['longitude']) && trim($validated['longitude']) !== ''
+            ? trim($validated['longitude'])
+            : null;
+
+        try {
+            DB::table(self::TABLE_LOCATIONS)->insert([
+                'NODE_ID'   => $nextNodeId,
+                'SITE'      => $site,
+                'REGION'    => $region,
+                'LATITUDE'  => $latitude,
+                'LONGITUDE' => $longitude,
+            ]);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'message' => 'Gagal menyimpan ke database: ' . $e->getMessage(),
+            ], 500);
+        }
+
+        // Catat ke AUDIT_TRAIL_DELUVION
+        try {
+            $nowWib        = now('Asia/Jakarta')->toDateTimeString();
+            $adminUsername = $request->session()->get('username', 'Admin');
+
+            DB::table(self::TABLE_AUDIT)->insert([
+                'lastUpdated'     => $nowWib,
+                'affected_column' => self::TABLE_LOCATIONS,
+                'affected_field'  => 'INSERT',
+                'editedBy'        => $request->session()->get('user_id') ?: null,
+                'notes'           => "Admin ({$adminUsername}) menambahkan perangkat baru Node {$nextNodeId} - Site {$site} ({$region})",
+            ]);
+        } catch (\Throwable $e) {
+            // Abaikan error log sekunder
+        }
+
         return response()->json([
-            'message' => 'Gagal menyimpan ke database: ' . $e->getMessage(),
-        ], 500);
-    }
-
-    // Catat ke AUDIT_TRAIL_DELUVION
-    try {
-        $nowWib        = now('Asia/Jakarta')->toDateTimeString();
-        $adminUsername = $request->session()->get('username', 'Admin');
-
-        DB::table(self::TABLE_AUDIT)->insert([
-            'lastUpdated'     => $nowWib,
-            'affected_column' => self::TABLE_LOCATIONS,
-            'affected_field'  => 'INSERT',
-            'editedBy'        => $request->session()->get('user_id') ?: null,
-            'notes'           => "Admin ({$adminUsername}) menambahkan perangkat baru Node {$nextNodeId} - Site {$site} ({$location})",
+            'node_id' => $nextNodeId,
+            'message' => "Perangkat baru berhasil ditambahkan dengan Node ID {$nextNodeId}.",
         ]);
-    } catch (\Throwable $e) {
-        // Abaikan error log sekunder
     }
-
-    return response()->json([
-        'node_id' => $nextNodeId,
-        'message' => "Perangkat baru berhasil ditambahkan dengan Node ID {$nextNodeId}.",
-    ]);
-}
 
     public function toggleSirene(Request $request, string $nodeId)
     {
@@ -276,7 +284,7 @@ public function storeDevice(Request $request)
 
         try {
             $qosLogs = DB::table(self::TABLE_QOS)
-                ->orderByDesc('ID')
+                ->orderByDesc('QOS_ID')
                 ->limit(200)
                 ->get();
         } catch (\Throwable $e) {
@@ -306,7 +314,7 @@ public function storeDevice(Request $request)
             ->orderBy('NODE_ID')
             ->get();
 
-        // 1. Ambil riwayat sensor & kamera dari MONITORING_JAKARTA_DELUVION
+        // 1. Ambil riwayat sensor & kamera dari RECORDS_MONITORING_DELUVION
         $sensorLogs = DB::table(self::TABLE_MONITORING)
             ->orderByDesc('IDM')
             ->limit(200)
