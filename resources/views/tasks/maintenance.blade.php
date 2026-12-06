@@ -5,7 +5,7 @@
 @section('content')
 @php
     // Fallback otomatis jika controller belum melempar $locations
-    $locationList = $locations ?? \Illuminate\Support\Facades\DB::table('LOCATIONS_DELUVION')
+    $locationList = $region ?? \Illuminate\Support\Facades\DB::table('LOCATIONS_DELUVION')
         ->orderBy('SITE')
         ->orderBy('NODE_ID')
         ->get();
@@ -173,7 +173,7 @@
                     <option value="">-- Pilih Situs / Lokasi --</option>
                     @foreach($locationList as $loc)
                         @php
-                            $locName = $loc->LOCATION ?: 'Lokasi Tidak Bernama';
+                            $locName = $loc->REGION ?: 'Lokasi Tidak Bernama';
                             $optionLabel = "Site {$loc->SITE} - {$locName} (Node {$loc->NODE_ID})";
                         @endphp
                         <option value="{{ $optionLabel }}" {{ old('location') === $optionLabel ? 'selected' : '' }}>
@@ -242,7 +242,7 @@
                     <option value="">-- Pilih Situs / Lokasi --</option>
                     @foreach($locationList as $loc)
                         @php
-                            $locName = $loc->LOCATION ?: 'Lokasi Tidak Bernama';
+                            $locName = $loc->REGION ?: 'Lokasi Tidak Bernama';
                             $optionLabel = "Site {$loc->SITE} - {$locName} (Node {$loc->NODE_ID})";
                         @endphp
                         <option value="{{ $optionLabel }}">
