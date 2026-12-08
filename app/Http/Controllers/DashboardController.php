@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\DeviceAvailabilityService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -16,6 +17,11 @@ class DashboardController extends Controller
     private const HULU_NODE_ID     = '1';
     private const HILIR_NODE_ID    = '2';
 
+    public function __construct(
+        private readonly DeviceAvailabilityService $deviceAvailability
+    ) {
+    }
+
     public function monitoring()
     {
         $payload = $this->getPamulangSensorData();
@@ -27,6 +33,8 @@ class DashboardController extends Controller
             'nodeHulu'       => $payload['nodeHulu'],
             'nodeHilir'      => $payload['nodeHilir'],
             'otherLocations' => $payload['otherLocations'],
+            'huluStatus'     => $payload['huluStatus'],
+            'hilirStatus'    => $payload['hilirStatus'],
         ]);
     }
 
@@ -55,22 +63,32 @@ class DashboardController extends Controller
         // 2. Ambil data sensor terbaru Hulu (NODE_ID = '1') & Hilir (NODE_ID = '2')
         $latestHulu = DB::table(self::TABLE_MONITORING)
             ->where('NODE_ID', self::HULU_NODE_ID)
+            ->orderByRaw('"TIME_RAN" DESC NULLS LAST')
             ->orderByDesc('IDM')
             ->first();
 
         $latestHilir = DB::table(self::TABLE_MONITORING)
             ->where('NODE_ID', self::HILIR_NODE_ID)
+            ->orderByRaw('"TIME_RAN" DESC NULLS LAST')
             ->orderByDesc('IDM')
             ->first();
 
         // 3. Ambil 10 riwayat data terakhir Hulu untuk grafik prediksi
         $huluHistory = DB::table(self::TABLE_MONITORING)
             ->where('NODE_ID', self::HULU_NODE_ID)
+            ->orderByRaw('"TIME_RAN" DESC NULLS LAST')
             ->orderByDesc('IDM')
             ->limit(10)
             ->get()
             ->reverse()
             ->values();
+
+        $statuses = $this->deviceAvailability->getAllStatuses();
+
+        $huluStatus = $statuses->get(self::HULU_NODE_ID)
+            ?? $this->deviceAvailability->formatStatus(self::HULU_NODE_ID, null);
+        $hilirStatus = $statuses->get(self::HILIR_NODE_ID)
+            ?? $this->deviceAvailability->formatStatus(self::HILIR_NODE_ID, null);
 
         return [
             'hulu'           => $latestHulu,
@@ -79,6 +97,8 @@ class DashboardController extends Controller
             'nodeHulu'       => $nodeHulu,
             'nodeHilir'      => $nodeHilir,
             'otherLocations' => $otherLocations,
+            'huluStatus'     => $huluStatus,
+            'hilirStatus'    => $hilirStatus,
         ];
     }
 
@@ -99,21 +119,19 @@ class DashboardController extends Controller
             ->orderBy('NODE_ID')
             ->get();
 
-        // Batas toleransi 5 menit terakhir (WIB)
-        $cutoffTime = now('Asia/Jakarta')->subMinutes(5)->toDateTimeString();
+        $statuses = $this->deviceAvailability->getAllStatuses();
 
-        $nodes = $locations->map(function ($loc) use ($cutoffTime) {
+        $nodes = $locations->map(function ($loc) use ($statuses) {
             $nodeId = (string) $loc->NODE_ID;
 
-            // 2. Ambil data monitoring terbaru untuk node ini
             $latestLog = DB::table(self::TABLE_MONITORING)
                 ->where('NODE_ID', $nodeId)
+                ->orderByRaw('"TIME_RAN" DESC NULLS LAST')
                 ->orderByDesc('IDM')
                 ->first();
 
-            // 3. Cek apakah log terbaru masuk dalam selang 5 menit terakhir
-            $lastTime = $latestLog->TIME_RAN ?? $latestLog->TIME_RAB ?? $latestLog->TIME_STE ?? null;
-            $isRecent = $lastTime && ($lastTime >= $cutoffTime);
+            $status = $statuses->get($nodeId)
+                ?? $this->deviceAvailability->formatStatus($nodeId, null);
 
             return [
                 'NODE_ID'         => $nodeId,
@@ -134,13 +152,11 @@ class DashboardController extends Controller
                 'CAM_MONITOR'     => $latestLog->CAM_MONITOR ?? null,
                 'SYNC_STATUS'     => $latestLog->SYNC_STATUS ?? null,
                 'BATTERY'         => $latestLog->BATTERY ?? null,
-                'SENSOR_ACTIVE'   => [
-                    'WATER_LEVEL'     => $isRecent && isset($latestLog->WATER_LEVEL),
-                    'WATER_FLOW'      => $isRecent && isset($latestLog->WATER_FLOW),
-                    'RAIN_OMBROMETER' => $isRecent && isset($latestLog->RAIN_OMBROMETER),
-                    'WIND_ANEMOMETER' => $isRecent && isset($latestLog->WIND_ANEMOMETER),
-                    'SIRINE_STATUS'   => $isRecent && isset($latestLog->SIRINE_STATUS),
-                ],
+                'DEVICE_STATUS'     => $status['DEVICE_STATUS'],
+                'LAST_SEEN'         => $status['LAST_SEEN'],
+                'SENSOR_ACTIVE'     => $status['SENSOR_ACTIVE'],
+                'PENDING_TELEMETRY' => $status['PENDING_TELEMETRY'],
+                'PENDING_PHOTOS'    => $status['PENDING_PHOTOS'],
             ];
         })->values();
 
