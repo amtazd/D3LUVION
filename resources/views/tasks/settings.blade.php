@@ -6,7 +6,15 @@
 @php
     $adminName = session('username', 'Admin');
     $adminRole = session('user_role', 'Pengelola');
-    $activeTab = session('active_tab') ?? ($errors->hasAny(['username', 'password', 'user_role']) ? 'manajemen' : 'profil');
+    $isAdmin   = strtolower($adminRole) === 'admin';
+
+    $defaultTab = ($isAdmin && $errors->hasAny(['username', 'password', 'user_role'])) ? 'manajemen' : 'profil';
+    $activeTab  = session('active_tab') ?? $defaultTab;
+
+    // Paksa kembali ke 'profil' jika non-admin mencoba mengakses tab manajemen
+    if (!$isAdmin && $activeTab === 'manajemen') {
+        $activeTab = 'profil';
+    }
 @endphp
 
 <div class="dashboard-grid" style="grid-template-columns: 1fr;">
@@ -18,9 +26,11 @@
                 Profil Admin
             </button>
 
+            @if($isAdmin)
             <button type="button" class="tab-btn {{ $activeTab === 'manajemen' ? 'active' : '' }}" onclick="switchTab(event, 'manajemen')">
                 Manajemen Admin
             </button>
+            @endif
 
             <button type="button" class="tab-btn {{ $activeTab === 'parameter' ? 'active' : '' }}" onclick="switchTab(event, 'parameter')">
                 Parameter Sensor
@@ -34,6 +44,12 @@
         @if(session('success'))
         <div style="padding: 12px 16px; background: #dcfce7; color: #166534; border-radius: 8px; margin-bottom: 16px; font-size: 14px; font-weight: 600;">
             <i class="fas fa-check-circle"></i> {{ session('success') }}
+        </div>
+        @endif
+
+        @if(session('error'))
+        <div style="padding: 12px 16px; background: #fee2e2; color: #991b1b; border-radius: 8px; margin-bottom: 16px; font-size: 14px; font-weight: 600;">
+            <i class="fas fa-exclamation-circle"></i> {{ session('error') }}
         </div>
         @endif
 
@@ -87,7 +103,8 @@
             </form>
         </div>
 
-        <!-- Tab: Manajemen Admin Baru -->
+        <!-- Tab: Manajemen Admin Baru (Khusus Role Admin) -->
+        @if($isAdmin)
         <div id="tab-manajemen" class="tab-pane {{ $activeTab === 'manajemen' ? 'active' : '' }}">
             <h3 class="section-title">Tambah Admin Baru</h3>
 
@@ -175,6 +192,7 @@
                 </table>
             </div>
         </div>
+        @endif
 
         <!-- Tab: Parameter Sensor -->
         <div id="tab-parameter" class="tab-pane {{ $activeTab === 'parameter' ? 'active' : '' }}">
