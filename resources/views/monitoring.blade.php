@@ -413,20 +413,25 @@
         return logData.TIME_RAN || logData.TIME_STE || logData.TIME_RAB || logData.EXTRACTED || null;
     }
 
-    function parseLogTime(value) {
-        try {
-            if (!value) return null;
+function parseLogTime(value) {
+    try {
+        if (!value) return null;
 
-            if (typeof value === "string") {
-                return new Date(value.replace(" ", "T"));
+        if (typeof value === "string") {
+            let timestamp = value.trim().replace(" ", "T");
+
+            if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(timestamp)) {
+                timestamp += "Z";
             }
 
-            return new Date(value);
-        } catch (error) {
-            return null;
+            return new Date(timestamp);
         }
-    }
 
+        return new Date(value);
+    } catch (error) {
+        return null;
+    }
+}
     function isDeviceOnline(device) {
         return !backendError && device?.DEVICE_STATUS === "ONLINE";
     }
@@ -496,7 +501,13 @@
 
     function setSensorValue(element, value, unit, device, field) {
         if (!element) return;
-        const diagnostic = isDeviceOnline(device) ? device?.SENSOR_ACTIVE?.[field] : null;
+        const diagnostic = backendError || !device
+            ? null
+            : device.DEVICE_STATUS === "OFFLINE"
+                ? false
+                : isDeviceOnline(device)
+                    ? device.SENSOR_ACTIVE?.[field] ?? null
+                    : null;
         const hasData = value !== undefined && value !== null && value !== "";
         element.innerText = hasData ? `${value}${unit}` : "--";
         element.style.color = diagnostic === false ? "#ef4444" : diagnostic === true ? "" : "#64748b";
@@ -536,11 +547,13 @@
         const lastUpdateEl = document.getElementById("lastUpdateText");
         if (!lastUpdateEl) return;
 
-        const rawTime = getRawLogTimestamp(latestHuluLog) || getRawLogTimestamp(latestHilirLog);
-        const logDate = parseLogTime(rawTime);
+        const logDate = [latestHuluLog, latestHilirLog]
+            .map(log => parseLogTime(getRawLogTimestamp(log)))
+            .filter(date => date && Number.isFinite(date.getTime()))
+            .sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
 
         if (logDate && !Number.isNaN(logDate.getTime())) {
-            lastUpdateEl.innerHTML = `<i class="fas fa-clock"></i> Data Sensor Terakhir: ${logDate.toLocaleString("id-ID")}`;
+            lastUpdateEl.innerHTML = `<i class="fas fa-clock"></i> Data Sensor Terakhir: ${logDate.toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })}`;
         } else {
             lastUpdateEl.innerHTML = `<i class="fas fa-clock"></i> Belum ada data`;
         }
