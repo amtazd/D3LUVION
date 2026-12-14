@@ -27,7 +27,7 @@ class DashboardController extends Controller
         $site    = trim((string) $request->query('site', ''));
         $region  = trim((string) $request->query('region', ''));
         $nodeId  = trim((string) $request->query('node_id', ''));
-        $payload = $this->getPamulangSensorData($site, $region, $nodeId);
+        $payload = $this->getMonitoringSensorData($site, $region, $nodeId);
 
         return view('monitoring', [
             'latestHulu'     => $payload['hulu'],
@@ -47,7 +47,7 @@ class DashboardController extends Controller
         $region = trim((string) $request->query('region', ''));
         $nodeId = trim((string) $request->query('node_id', ''));
 
-        return response()->json($this->getPamulangSensorData($site, $region, $nodeId));
+        return response()->json($this->getMonitoringSensorData($site, $region, $nodeId));
     }
 
     private function getLatestNodeRecordWithCamera(?string $nodeId): ?object
@@ -79,7 +79,7 @@ class DashboardController extends Controller
         return $latest;
     }
 
-    private function getPamulangSensorData(string $site = '', string $region = '', string $nodeId = ''): array
+    private function getMonitoringSensorData(string $site = '', string $region = '', string $nodeId = ''): array
     {
         $nodeHulu  = null;
         $nodeHilir = null;
