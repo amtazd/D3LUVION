@@ -104,7 +104,7 @@
 
     /* Item lokasi mode read-only (publik) */
     .location-item.readonly-item {
-        cursor: default;
+        cursor: pointer;
     }
 </style>
 
@@ -116,8 +116,8 @@
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 8px;">
             <div class="status-card interactive-card">
                 <div>
-                    <h2>{{ $nodeHulu->REGION ?? 'Setu Pamulang' }}</h2>
-                    <p>Hulu{{ isset($nodeHulu->SITE) ? ' • Site ' . $nodeHulu->SITE : '' }}</p>
+                    <h2 id="huluRegionTitle">{{ $nodeHulu->REGION ?? 'Setu Pamulang' }}</h2>
+                    <p id="huluSiteSubtitle">Hulu{{ isset($nodeHulu->SITE) ? ' • Site ' . $nodeHulu->SITE : '' }}</p>
                     <div class="status-meta-row">
                         <div class="online-badge" id="huluOnlineBadge">🟡 MEMUAT</div>
                         <span class="battery-chip" id="huluBatteryBadge"><i class="fas fa-battery-half"></i> --%</span>
@@ -128,8 +128,8 @@
 
             <div class="status-card interactive-card">
                 <div>
-                    <h2>{{ $nodeHilir->REGION ?? 'BPI PAMULANG' }}</h2>
-                    <p>Hilir{{ isset($nodeHilir->SITE) ? ' • Site ' . $nodeHilir->SITE : '' }}</p>
+                    <h2 id="hilirRegionTitle">{{ $nodeHilir->REGION ?? 'BPI PAMULANG' }}</h2>
+                    <p id="hilirSiteSubtitle">Hilir{{ isset($nodeHilir->SITE) ? ' • Site ' . $nodeHilir->SITE : '' }}</p>
                     <div class="status-meta-row">
                         <div class="online-badge" id="hilirOnlineBadge">🟡 MEMUAT</div>
                         <span class="battery-chip" id="hilirBatteryBadge"><i class="fas fa-battery-half"></i> --%</span>
@@ -265,7 +265,7 @@
 
     <!-- Side Column -->
     <div class="side-column">
-        <!-- Lokasi Lain (Dinamis dari LOCATIONS_DELUVION kolom REGION) -->
+        <!-- Lokasi Lain (Dinamis dari LOCATIONS_DELUVION, klik untuk fetch sesuai NODE_ID / SITE) -->
         <div class="widget-card">
             <h3 class="section-title">Lokasi lain</h3>
 
@@ -273,10 +273,10 @@
                 @forelse(($otherLocations ?? []) as $loc)
                     @php
                         $locName = $loc->REGION ?: ('Node ' . $loc->NODE_ID);
-                        $locSlug = \Illuminate\Support\Str::slug($locName);
                     @endphp
                     <div class="location-item interactive-card {{ !$isStaffLoggedIn ? 'readonly-item' : '' }}"
-                         @if($isStaffLoggedIn) onclick="window.location.href='{{ route('location.detail', $locSlug) }}'" @endif>
+                         style="cursor: pointer;"
+                         onclick="selectLocationNode('{{ $loc->NODE_ID }}', '{{ addslashes((string) ($loc->SITE ?? '')) }}', '{{ addslashes((string) ($loc->REGION ?? '')) }}')">
                         <div class="location-icon"><i class="fas fa-map-marker-alt"></i></div>
 
                         <div class="location-info">
@@ -286,7 +286,8 @@
                     </div>
                 @empty
                     <div class="location-item interactive-card {{ !$isStaffLoggedIn ? 'readonly-item' : '' }}"
-                         @if($isStaffLoggedIn) onclick="window.location.href='{{ route('location.detail', 'puri-cinere') }}'" @endif>
+                         style="cursor: pointer;"
+                         onclick="selectLocationNode('', '', 'Puri Cinere Hijau')">
                         <div class="location-icon"><i class="fas fa-map-marker-alt"></i></div>
 
                         <div class="location-info">
@@ -296,7 +297,8 @@
                     </div>
 
                     <div class="location-item interactive-card {{ !$isStaffLoggedIn ? 'readonly-item' : '' }}"
-                         @if($isStaffLoggedIn) onclick="window.location.href='{{ route('location.detail', 'permata-depok') }}'" @endif>
+                         style="cursor: pointer;"
+                         onclick="selectLocationNode('', '', 'Permata Depok Sektor Nilam')">
                         <div class="location-icon"><i class="fas fa-map-marker-alt"></i></div>
 
                         <div class="location-info">
@@ -343,20 +345,26 @@
     // Data awal dari Laravel Controller (Supabase)
     let latestHuluLog = @json($latestHulu ?? null);
     let latestHilirLog = @json($latestHilir ?? null);
-    let huluDevice = null;
-    let hilirDevice = null;
+    let huluDevice = @json($huluStatus ?? null);
+    let hilirDevice = @json($hilirStatus ?? null);
     let backendError = false;
     let fetching = false;
+    let activeAbortController = null;
     let huluHistory = @json($huluHistory ?? []);
-    const nodeHuluData = @json($nodeHulu ?? null);
-    const nodeHilirData = @json($nodeHilir ?? null);
+    let nodeHuluData = @json($nodeHulu ?? null);
+    let nodeHilirData = @json($nodeHilir ?? null);
+
+    // Filter parameter aktif berdasarkan card Lokasi Lain yang diklik
+    let selectedNodeId = "";
+    let selectedSite = "";
+    let selectedRegion = "";
 
     // Koordinat dari LOCATIONS_DELUVION (fallback ke koordinat default jika kosong)
-    const huluCoords = [
+    let huluCoords = [
         nodeHuluData?.LATITUDE ? parseFloat(nodeHuluData.LATITUDE) : -6.342,
         nodeHuluData?.LONGITUDE ? parseFloat(nodeHuluData.LONGITUDE) : 106.738
     ];
-    const hilirCoords = [
+    let hilirCoords = [
         nodeHilirData?.LATITUDE ? parseFloat(nodeHilirData.LATITUDE) : -6.350,
         nodeHilirData?.LONGITUDE ? parseFloat(nodeHilirData.LONGITUDE) : 106.745
     ];
@@ -413,31 +421,32 @@
         return logData.TIME_RAN || logData.TIME_STE || logData.TIME_RAB || logData.EXTRACTED || null;
     }
 
-function parseLogTime(value) {
-    try {
-        if (!value) return null;
+    function parseLogTime(value) {
+        try {
+            if (!value) return null;
 
-        if (typeof value === "string") {
-            let timestamp = value.trim().replace(" ", "T");
+            if (typeof value === "string") {
+                let timestamp = value.trim().replace(" ", "T");
 
-            if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(timestamp)) {
-                timestamp += "Z";
+                if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(timestamp)) {
+                    timestamp += "Z";
+                }
+
+                return new Date(timestamp);
             }
 
-            return new Date(timestamp);
+            return new Date(value);
+        } catch (error) {
+            return null;
         }
-
-        return new Date(value);
-    } catch (error) {
-        return null;
     }
-}
+
     function isDeviceOnline(device) {
         return !backendError && device?.DEVICE_STATUS === "ONLINE";
     }
 
     function normalizeWaterStatus(status) {
-        if (!status) return "NO DATA";
+        if (!status) return "OFFLINE";
 
         const value = String(status).trim().toLowerCase();
         if (value === "aman") return "AMAN";
@@ -583,6 +592,49 @@ function parseLogTime(value) {
         chart.update("none");
     }
 
+    function syncSelectedLocationMetadata() {
+        const huluTitle = document.getElementById("huluRegionTitle");
+        const huluSub = document.getElementById("huluSiteSubtitle");
+        const hilirTitle = document.getElementById("hilirRegionTitle");
+        const hilirSub = document.getElementById("hilirSiteSubtitle");
+
+        if (huluTitle && nodeHuluData) {
+            huluTitle.innerText = nodeHuluData.REGION || selectedRegion || "Node Hulu";
+        }
+        if (huluSub && nodeHuluData) {
+            huluSub.innerText = `Hulu${nodeHuluData.SITE ? ' • Site ' + nodeHuluData.SITE : ''}`;
+        }
+
+        if (hilirTitle) {
+            hilirTitle.innerText = nodeHilirData?.REGION || nodeHuluData?.REGION || selectedRegion || "Node Hilir";
+        }
+        if (hilirSub) {
+            hilirSub.innerText = `Hilir${nodeHilirData?.SITE ? ' • Site ' + nodeHilirData.SITE : ''}`;
+        }
+
+        huluCoords = [
+            nodeHuluData?.LATITUDE ? parseFloat(nodeHuluData.LATITUDE) : -6.342,
+            nodeHuluData?.LONGITUDE ? parseFloat(nodeHuluData.LONGITUDE) : 106.738
+        ];
+        hilirCoords = [
+            nodeHilirData?.LATITUDE ? parseFloat(nodeHilirData.LATITUDE) : huluCoords[0],
+            nodeHilirData?.LONGITUDE ? parseFloat(nodeHilirData.LONGITUDE) : huluCoords[1]
+        ];
+
+        if (leafletMap && typeof huluMarker !== "undefined" && typeof hilirMarker !== "undefined") {
+            const huluLabel = nodeHuluData?.REGION
+                ? `${nodeHuluData.REGION} (Site ${nodeHuluData.SITE ?? '-'})`
+                : (nodeHuluData?.SITE ? `Site ${nodeHuluData.SITE}` : 'Node Hulu');
+            const hilirLabel = nodeHilirData?.REGION
+                ? `${nodeHilirData.REGION} (Site ${nodeHilirData.SITE ?? '-'})`
+                : (nodeHilirData?.SITE ? `Site ${nodeHilirData.SITE}` : 'Node Hilir');
+
+            huluMarker.setLatLng(huluCoords).setPopupContent(Object.assign(document.createElement("b"), { textContent: huluLabel }));
+            hilirMarker.setLatLng(hilirCoords).setPopupContent(Object.assign(document.createElement("b"), { textContent: hilirLabel }));
+            leafletMap.flyTo(huluCoords, 13, { duration: 1 });
+        }
+    }
+
     function refreshUI() {
         const isHuluOnline = isDeviceOnline(huluDevice);
         const isHilirOnline = isDeviceOnline(hilirDevice);
@@ -616,13 +668,32 @@ function parseLogTime(value) {
     // URL endpoint otomatis menyesuaikan status login staf vs publik
     const monitoringDataUrl = "{{ $isStaffLoggedIn ? route('monitoring.data') : route('public.monitoring.data') }}";
 
-    async function fetchMonitoringData() {
+    function selectLocationNode(nodeId, site, region) {
+        selectedNodeId = nodeId || "";
+        selectedSite = site || "";
+        selectedRegion = region || "";
+
+        if (activeAbortController) {
+            activeAbortController.abort();
+            fetching = false;
+        }
+
+        fetchMonitoringData(true);
+    }
+
+    async function fetchMonitoringData(isLocationSwitch = false) {
         if (fetching) return;
         fetching = true;
         const controller = new AbortController();
+        activeAbortController = controller;
         const timeout = setTimeout(() => controller.abort(), 8000);
         try {
-            const response = await fetch(monitoringDataUrl, {
+            const url = new URL(monitoringDataUrl, window.location.origin);
+            if (selectedNodeId) url.searchParams.set("node_id", selectedNodeId);
+            if (selectedSite) url.searchParams.set("site", selectedSite);
+            if (selectedRegion) url.searchParams.set("region", selectedRegion);
+
+            const response = await fetch(url.toString(), {
                 cache: "no-store",
                 signal: controller.signal,
                 headers: { "Accept": "application/json", "X-Requested-With": "XMLHttpRequest" }
@@ -630,25 +701,37 @@ function parseLogTime(value) {
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const data = await response.json();
             if (!data || typeof data !== "object" || !("hulu" in data) || !("hilir" in data)) throw new Error("Invalid monitoring response");
+
+            if (data.nodeHulu !== undefined) nodeHuluData = data.nodeHulu;
+            if (data.nodeHilir !== undefined) nodeHilirData = data.nodeHilir;
             latestHuluLog = data.hulu;
             latestHilirLog = data.hilir;
             huluHistory = data.huluHistory ?? [];
             huluDevice = data.huluStatus ?? null;
             hilirDevice = data.hilirStatus ?? null;
             backendError = false;
+
+            if (isLocationSwitch) {
+                syncSelectedLocationMetadata();
+            }
         } catch (error) {
-            backendError = true;
-            console.error("Gagal mengambil data monitoring:", error);
+            if (error.name !== "AbortError") {
+                backendError = true;
+                console.error("Gagal mengambil data monitoring:", error);
+            }
         } finally {
             clearTimeout(timeout);
+            if (activeAbortController === controller) {
+                activeAbortController = null;
+            }
             fetching = false;
             refreshUI();
         }
     }
 
     refreshUI();
-    fetchMonitoringData();
-    const pollingInterval = setInterval(fetchMonitoringData, 5000);
+    fetchMonitoringData(false);
+    const pollingInterval = setInterval(() => fetchMonitoringData(false), 5000);
 
     window.addEventListener("beforeunload", () => {
         clearInterval(pollingInterval);
@@ -657,6 +740,8 @@ function parseLogTime(value) {
 
 <script>
     let leafletMap;
+    let huluMarker;
+    let hilirMarker;
 
     try {
         leafletMap = L.map("map").setView(huluCoords, 13);
@@ -673,13 +758,13 @@ function parseLogTime(value) {
             ? `${nodeHilirData.REGION} (Site ${nodeHilirData.SITE ?? '-'})`
             : (nodeHilirData?.SITE ? `Site ${nodeHilirData.SITE}` : 'Node Hilir');
 
-        const huluMarker = L.circleMarker(huluCoords, {
+        huluMarker = L.circleMarker(huluCoords, {
             color: "#22c55e",
             radius: 8,
             fillOpacity: 0.8
         }).addTo(leafletMap).bindPopup(Object.assign(document.createElement("b"), {textContent: huluLabel}));
 
-        const hilirMarker = L.circleMarker(hilirCoords, {
+        hilirMarker = L.circleMarker(hilirCoords, {
             color: "#ef4444",
             radius: 8,
             fillOpacity: 0.8
