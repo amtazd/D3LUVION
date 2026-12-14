@@ -12,22 +12,31 @@ class SettingsController extends Controller
 {
     public function index()
     {
-        $admins = UserAccess::orderBy('USERNAME')->get();
+        $admins = strtolower(session('user_role', '')) === 'admin'
+            ? UserAccess::orderBy('USERNAME')->get()
+            : collect();
+
         return view('tasks.settings', compact('admins'));
     }
 
     public function addAdmin(Request $request)
     {
+        // Cek role di backend
+        if (strtolower($request->session()->get('user_role', '')) !== 'admin') {
+            return back()->with('error', 'Akses ditolak. Hanya role Admin yang dapat menambahkan akun baru.');
+        }
+
         $validated = $request->validate([
             'username'  => ['required', 'string', 'max:100', 'unique:USER_ACCESS,USERNAME'],
             'password'  => ['required', 'string', 'min:6', 'max:100'],
-            'user_role' => ['required', 'string', 'max:50'],
+            'user_role' => ['required', 'string', 'in:Admin,Operator,Teknisi'],
         ], [
             'username.required'  => 'Username wajib diisi.',
             'username.unique'    => 'Username sudah digunakan oleh akun lain.',
             'password.required'  => 'Password wajib diisi.',
             'password.min'       => 'Password minimal 6 karakter.',
             'user_role.required' => 'Role akses wajib dipilih.',
+            'user_role.in'       => 'Role akses tidak valid.',
         ]);
 
         $newUserId = (string) Str::uuid();
