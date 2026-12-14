@@ -1,3 +1,4 @@
+
 FROM php:8.4-fpm-bookworm
 
 # System dependencies and PHP extensions
@@ -19,6 +20,7 @@ RUN apt-get update && apt-get install -y \
     intl \
     bcmath \
     opcache \
+    pcntl \
     && rm -rf /var/lib/apt/lists/*
 
 # Composer

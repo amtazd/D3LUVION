@@ -10,10 +10,6 @@ use InvalidArgumentException;
 
 class TelemetryService
 {
-    public function __construct(
-        private TelemetryRepository $repository
-    ) {
-    }
     private const MAX_PAYLOAD_SIZE = 8192;
 
     private const ALLOWED_FIELDS = [
@@ -29,10 +25,16 @@ class TelemetryService
         'SIRINE_STATUS',
     ];
 
+    public function __construct(
+        private TelemetryRepository $repository
+    ) {
+    }
+
     public function validate(
         string $topic,
         string $message
     ): array {
+
         if (strlen($message) > self::MAX_PAYLOAD_SIZE) {
             throw new InvalidArgumentException(
                 'PAYLOAD_TOO_LARGE'
@@ -46,6 +48,7 @@ class TelemetryService
                 16,
                 JSON_THROW_ON_ERROR
             );
+
         } catch (JsonException $e) {
             throw new InvalidArgumentException(
                 'INVALID_JSON'
@@ -72,40 +75,71 @@ class TelemetryService
         }
 
         $validator = Validator::make($data, [
+
             'NODE_ID' => [
                 'required',
                 'string',
                 'max:64',
                 'regex:/\A[A-Za-z0-9_-]+\z/',
             ],
+
             'TIME_RAN' => [
                 'required',
                 'string',
                 'max:40',
             ],
+
             'RAIN_OMBROMETER' => [
-                'required', 'numeric', 'min:0'
+                'present',
+                'nullable',
+                'numeric',
+                'min:0',
             ],
+
             'WIND_ANEMOMETER' => [
-                'required', 'numeric', 'min:0'
+                'present',
+                'nullable',
+                'numeric',
+                'min:0',
             ],
+
             'WATER_FLOW' => [
-                'required', 'numeric', 'min:0'
+                'present',
+                'nullable',
+                'numeric',
+                'min:0',
             ],
+
             'WATER_LEVEL' => [
-                'required', 'numeric'
+                'present',
+                'nullable',
+                'numeric',
+                'min:0',
             ],
+
             'CAM_MONITOR' => [
-                'nullable', 'string', 'max:2048'
+                'present',
+                'nullable',
+                'string',
+                'max:2048',
             ],
+
             'BATTERY' => [
-                'required', 'integer', 'between:0,100'
+                'present',
+                'nullable',
+                'integer',
+                'between:0,100',
             ],
+
             'WATER_STATUS' => [
-                'required', 'in:AMAN,SIAGA,DARURAT'
+                'present',
+                'nullable',
+                'in:AMAN,SIAGA,DARURAT',
             ],
+
             'SIRINE_STATUS' => [
-                'required', 'boolean'
+                'required',
+                'boolean',
             ],
         ]);
 
@@ -127,6 +161,11 @@ class TelemetryService
             'WATER_FLOW',
             'WATER_LEVEL',
         ] as $field) {
+
+            if ($data[$field] === null) {
+                continue;
+            }
+
             if (
                 (!is_int($data[$field]) &&
                  !is_float($data[$field])) ||
@@ -138,7 +177,10 @@ class TelemetryService
             }
         }
 
-        if (!is_int($data['BATTERY'])) {
+        if (
+            $data['BATTERY'] !== null &&
+            !is_int($data['BATTERY'])
+        ) {
             throw new InvalidArgumentException(
                 'INVALID_BATTERY_TYPE'
             );
@@ -178,16 +220,15 @@ class TelemetryService
                 'INVALID_TIMESTAMP'
             );
         }
+
         $maxFutureSeconds = (int) config(
             'mqtt.timestamp.max_future_seconds',
             60
         );
 
-        $currentTimestamp = time();
-
         if (
             $parsed->getTimestamp() >
-            ($currentTimestamp + $maxFutureSeconds)
+            (time() + $maxFutureSeconds)
         ) {
             throw new InvalidArgumentException(
                 'FUTURE_TIMESTAMP'
@@ -195,6 +236,7 @@ class TelemetryService
         }
 
         if ($topic !== config('mqtt.topics.test')) {
+
             if (!preg_match(
                 '#\Adeluvion/nodes/([A-Za-z0-9_-]+)/telemetry\z#',
                 $topic,
@@ -211,11 +253,15 @@ class TelemetryService
                 );
             }
         }
-        if (!$this->repository->nodeExists($data['NODE_ID'])) {
+
+        if (!$this->repository->nodeExists(
+            $data['NODE_ID']
+        )) {
             throw new InvalidArgumentException(
                 'UNREGISTERED_NODE'
             );
         }
+
         return $data;
     }
 }

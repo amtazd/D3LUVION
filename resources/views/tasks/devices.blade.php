@@ -592,6 +592,7 @@
         const map = node.SENSOR_ACTIVE || {};
 
         function diagnostic(field) {
+            if (nodeActive === false) return false;
             if (nodeActive !== true) return null;
             return typeof map[field] === "boolean"
                 ? map[field]

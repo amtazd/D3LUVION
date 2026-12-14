@@ -37,6 +37,7 @@ class TelemetryRepository
     public function normalizeTimestamp(
         string $timestamp
     ): string {
+
         return (new DateTimeImmutable($timestamp))
             ->setTimezone(new DateTimeZone('UTC'))
             ->format('Y-m-d H:i:s');
@@ -46,6 +47,39 @@ class TelemetryRepository
     {
         return DB::table(self::MONITORING_TABLE)
             ->count();
+    }
+
+    private function sameNullableNumber(
+        mixed $existing,
+        mixed $incoming
+    ): bool {
+
+        if ($existing === null || $incoming === null) {
+            return $existing === null &&
+                   $incoming === null;
+        }
+
+        if (
+            !is_numeric($existing) ||
+            !is_numeric($incoming)
+        ) {
+            return false;
+        }
+
+        return (float) $existing === (float) $incoming;
+    }
+
+    private function sameNullableBattery(
+        mixed $existing,
+        mixed $incoming
+    ): bool {
+
+        if ($existing === null || $incoming === null) {
+            return $existing === null &&
+                   $incoming === null;
+        }
+
+        return (int) $existing === $incoming;
     }
 
     public function checkDuplicate(array $data): string
@@ -85,19 +119,19 @@ class TelemetryRepository
         ];
 
         foreach ($numericFields as $field) {
-            if (
-                $existing->$field === null ||
-                (float) $existing->$field !==
-                (float) $data[$field]
-            ) {
+
+            if (!$this->sameNullableNumber(
+                $existing->$field,
+                $data[$field]
+            )) {
                 return 'CONFLICT';
             }
         }
 
-        if (
-            $existing->BATTERY === null ||
-            (int) $existing->BATTERY !== $data['BATTERY']
-        ) {
+        if (!$this->sameNullableBattery(
+            $existing->BATTERY,
+            $data['BATTERY']
+        )) {
             return 'CONFLICT';
         }
 
@@ -119,9 +153,7 @@ class TelemetryRepository
             return 'CONFLICT';
         }
 
-        // CAM_MONITOR is intentionally excluded
-        // from duplicate telemetry comparison.
-        //
+        // CAM_MONITOR is intentionally excluded.
         // An existing record may already contain
         // a photo uploaded through the photo API.
 
@@ -162,7 +194,9 @@ class TelemetryRepository
                 ];
             }
 
-            $duplicateStatus = $this->checkDuplicate($data);
+            $duplicateStatus = $this->checkDuplicate(
+                $data
+            );
 
             if ($duplicateStatus === 'DUPLICATE') {
 
@@ -188,8 +222,11 @@ class TelemetryRepository
 
             $id = DB::table(self::MONITORING_TABLE)
                 ->insertGetId([
+
                     'NODE_ID' => $data['NODE_ID'],
+
                     'TIME_RAN' => $timestamp,
+
                     'TIME_STE' => null,
 
                     'RAIN_OMBROMETER' =>

@@ -314,6 +314,7 @@
                     <option value="SIAGA">Siaga</option>
                     <option value="WASPADA">Waspada</option>
                     <option value="DARURAT">Darurat</option>
+                    <option value="NO DATA">No Data</option>
                 </select>
             </div>
         </div>
@@ -404,7 +405,9 @@
 
     function normalizeIsoString(value) {
         const raw = String(value).trim().replace(" ", "T");
-        return raw.replace(/(\.\d{3})\d+/, "$1");
+        const normalized = raw.replace(/(\.\d{3})\d+/, "$1");
+        return /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized)
+            ? normalized : normalized + "Z";
     }
 
     function parseTime(value) {
@@ -423,6 +426,7 @@
         }
 
         return parsed.toLocaleString("id-ID", {
+            timeZone: "Asia/Jakarta",
             day: "2-digit",
             month: "short",
             year: "numeric",
@@ -454,17 +458,7 @@
         if (status === "WASPADA") return "WASPADA";
         if (status === "DARURAT") return "DARURAT";
 
-        return status || "AMAN";
-    }
-
-    function statusFromWaterLevel(level) {
-        const value = Number(level);
-
-        if (!Number.isFinite(value)) return "AMAN";
-        if (value > 150) return "WASPADA";
-        if (value > 100) return "SIAGA";
-
-        return "AMAN";
+        return "NO DATA";
     }
 
     function getStatusStyle(status) {
@@ -480,7 +474,10 @@
             return { bg: "#ffedd5", color: "#9a3412", icon: "fa-triangle-exclamation" };
         }
 
-        return { bg: "#fee2e2", color: "#991b1b", icon: "fa-triangle-exclamation" };
+        if (value === "DARURAT") {
+            return { bg: "#fee2e2", color: "#991b1b", icon: "fa-triangle-exclamation" };
+        }
+        return { bg: "#e2e8f0", color: "#475569", icon: "fa-circle-question" };
     }
 
     function registerNodeLocation(loc) {
@@ -488,7 +485,7 @@
         if (nodeId === "unknown") return;
 
         const site = String(loc.SITE ?? loc.site ?? "").trim();
-        const location = String(loc.LOCATION ?? loc.location ?? "").trim();
+        const location = String(loc.REGION ?? loc.region ?? loc.LOCATION ?? loc.location ?? "").trim();
         const existing = nodeOptions.get(nodeId) || { id: nodeId, site: "", location: "" };
 
         const merged = {
@@ -581,11 +578,9 @@
         registerNodeLocation({ NODE_ID: nodeId });
 
         const info = getNodeDisplayInfo(nodeId);
-        const rawTime = row.TIME_RAB || row.TIME_RAN || row.TIME_STE || row.EXTRACTED || null;
+        const rawTime = row.TIME_RAN || row.TIME_RAB || row.TIME_STE || row.EXTRACTED || null;
 
-        const status = normalizeStatus(
-            row.WATER_STATUS || statusFromWaterLevel(row.WATER_LEVEL)
-        );
+        const status = normalizeStatus(row.WATER_STATUS);
 
         return {
             id: row.IDM ?? "-",
@@ -805,6 +800,7 @@
     async function fetchLogsData() {
         try {
             const response = await fetch(logsDataUrl, {
+                cache: "no-store",
                 headers: {
                     "Accept": "application/json",
                     "X-Requested-With": "XMLHttpRequest"

@@ -6,7 +6,7 @@ return [
 
     'interval' => 30,
 
-    'offline_timeout' => 90,
+    'offline_timeout' => 600,
 
     'max_message_age' => 60,
 

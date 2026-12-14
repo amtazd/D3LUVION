@@ -12,6 +12,8 @@ class MqttService
 
     public function connect(): MqttClient
     {
+        $this->disconnect();
+
         $username = config('mqtt.username');
         $password = config('mqtt.password');
         $caFile = config('mqtt.tls.ca_file');
@@ -100,16 +102,28 @@ class MqttService
         $this->getClient()->loop(true);
     }
 
-    public function disconnect(): void
+    public function interrupt(): void
     {
         if (
             $this->client !== null &&
             $this->client->isConnected()
         ) {
-            $this->client->disconnect();
+            $this->client->interrupt();
         }
+    }
+
+    public function disconnect(): void
+    {
+        $client = $this->client;
 
         $this->client = null;
+
+        if (
+            $client !== null &&
+            $client->isConnected()
+        ) {
+            $client->disconnect();
+        }
     }
 
     private function getClient(): MqttClient
