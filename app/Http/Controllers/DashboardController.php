@@ -50,6 +50,35 @@ class DashboardController extends Controller
         return response()->json($this->getPamulangSensorData($site, $region, $nodeId));
     }
 
+    private function getLatestNodeRecordWithCamera(?string $nodeId): ?object
+    {
+        if (!$nodeId) {
+            return null;
+        }
+
+        $latest = DB::table(self::TABLE_MONITORING)
+            ->where('NODE_ID', $nodeId)
+            ->orderByRaw('"TIME_RAN" DESC NULLS LAST')
+            ->orderByDesc('IDM')
+            ->first();
+
+        if ($latest && empty(trim((string) ($latest->CAM_MONITOR ?? '')))) {
+            $latestCamUrl = DB::table(self::TABLE_MONITORING)
+                ->where('NODE_ID', $nodeId)
+                ->whereNotNull('CAM_MONITOR')
+                ->where('CAM_MONITOR', '!=', '')
+                ->orderByRaw('"TIME_RAN" DESC NULLS LAST')
+                ->orderByDesc('IDM')
+                ->value('CAM_MONITOR');
+
+            if ($latestCamUrl) {
+                $latest->CAM_MONITOR = $latestCamUrl;
+            }
+        }
+
+        return $latest;
+    }
+
     private function getPamulangSensorData(string $site = '', string $region = '', string $nodeId = ''): array
     {
         $nodeHulu  = null;
@@ -114,22 +143,9 @@ class DashboardController extends Controller
             })
             ->values();
 
-        // 3. Ambil data sensor terbaru Hulu & Hilir dari RECORDS_MONITORING_DELUVION
-        $latestHulu = $huluNodeId
-            ? DB::table(self::TABLE_MONITORING)
-                ->where('NODE_ID', $huluNodeId)
-                ->orderByRaw('"TIME_RAN" DESC NULLS LAST')
-                ->orderByDesc('IDM')
-                ->first()
-            : null;
-
-        $latestHilir = $hilirNodeId
-            ? DB::table(self::TABLE_MONITORING)
-                ->where('NODE_ID', $hilirNodeId)
-                ->orderByRaw('"TIME_RAN" DESC NULLS LAST')
-                ->orderByDesc('IDM')
-                ->first()
-            : null;
+        // 3. Ambil data sensor & CAM_MONITOR terbaru Hulu & Hilir dari RECORDS_MONITORING_DELUVION
+        $latestHulu  = $this->getLatestNodeRecordWithCamera($huluNodeId);
+        $latestHilir = $this->getLatestNodeRecordWithCamera($hilirNodeId);
 
         // 4. Ambil 10 riwayat data terakhir Hulu untuk grafik prediksi
         $huluHistory = $huluNodeId
@@ -188,11 +204,7 @@ class DashboardController extends Controller
         $nodes = $locations->map(function ($loc) use ($statuses) {
             $nodeId = (string) $loc->NODE_ID;
 
-            $latestLog = DB::table(self::TABLE_MONITORING)
-                ->where('NODE_ID', $nodeId)
-                ->orderByRaw('"TIME_RAN" DESC NULLS LAST')
-                ->orderByDesc('IDM')
-                ->first();
+            $latestLog = $this->getLatestNodeRecordWithCamera($nodeId);
 
             $status = $statuses->get($nodeId)
                 ?? $this->deviceAvailability->formatStatus($nodeId, null);
@@ -397,7 +409,7 @@ class DashboardController extends Controller
         // 1. Ambil riwayat sensor & kamera dari RECORDS_MONITORING_DELUVION
         $sensorLogs = DB::table(self::TABLE_MONITORING)
             ->orderByDesc('IDM')
-            ->limit(200)
+            ->limit(500)
             ->get();
 
         // 2. Ambil riwayat aktivitas admin dari AUDIT_TRAIL_DELUVION + nama admin dari USER_ACCESS
@@ -421,7 +433,7 @@ class DashboardController extends Controller
                     self::TABLE_USERS . '.USER_ROLE',
                 ])
                 ->orderByDesc(self::TABLE_AUDIT . '.ID_AUDIT')
-                ->limit(200)
+                ->limit(50)
                 ->get();
         } catch (\Throwable $e) {
             $webLogs = collect();

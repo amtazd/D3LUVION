@@ -531,17 +531,27 @@
         note.textContent = `Sensor: ${label}`;
     }
 
-    function updateCamera(node, isOnline, logData) {
+    function updateCamera(node, logData) {
         const stream = document.getElementById(node === "hulu" ? "streamHulu" : "streamHilir");
         const placeholder = document.getElementById(node === "hulu" ? "placeholderHulu" : "placeholderHilir");
 
         if (!stream || !placeholder) return;
 
-        const cameraUrl = logData && logData.CAM_MONITOR ? logData.CAM_MONITOR : "";
+        const rawUrl = logData?.CAM_MONITOR ?? logData?.cam_monitor ?? "";
+        const cameraUrl = String(rawUrl).trim();
 
-        if (isOnline && /^https:\/\//i.test(cameraUrl)) {
-            if (stream.src !== cameraUrl) {
-                stream.src = cameraUrl;
+        if (/^https?:\/\//i.test(cameraUrl)) {
+            stream.onerror = () => {
+                stream.style.display = "none";
+                placeholder.style.display = "block";
+            };
+            stream.onload = () => {
+                stream.style.display = "block";
+                placeholder.style.display = "none";
+            };
+
+            if (stream.getAttribute("src") !== cameraUrl) {
+                stream.setAttribute("src", cameraUrl);
             }
             stream.style.display = "block";
             placeholder.style.display = "none";
@@ -658,8 +668,8 @@
         updateStatusBadge(huluStatus, isHuluOnline, latestHuluLog);
         updateStatusBadge(hilirStatus, isHilirOnline, latestHilirLog);
 
-        updateCamera("hulu", isHuluOnline, latestHuluLog);
-        updateCamera("hilir", isHilirOnline, latestHilirLog);
+        updateCamera("hulu", latestHuluLog);
+        updateCamera("hilir", latestHilirLog);
 
         updateLastUpdateText();
         renderHistoryChart(huluHistory);
