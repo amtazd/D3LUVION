@@ -252,7 +252,7 @@
                     <div class="status-legend" style="margin: 0;">
                         <span><span style="display:inline-block; width:10px; height:10px; background:#22c55e; border:1px solid #16a34a;"></span> Aman </span>
                         <span><span style="display:inline-block; width:10px; height:10px; background:#eab308; border:1px solid #ca8a04;"></span> Siaga </span>
-                        <span><span style="display:inline-block; width:10px; height:10px; background:#ef4444; border:1px solid #dc2626;"></span> Waspada </span>
+                        <span><span style="display:inline-block; width:10px; height:10px; background:#ef4444; border:1px solid #dc2626;"></span> Darurat </span>
                     </div>
                 </div>
 
@@ -343,6 +343,10 @@
     // Data awal dari Laravel Controller (Supabase)
     let latestHuluLog = @json($latestHulu ?? null);
     let latestHilirLog = @json($latestHilir ?? null);
+    let huluDevice = null;
+    let hilirDevice = null;
+    let backendError = false;
+    let fetching = false;
     let huluHistory = @json($huluHistory ?? []);
     const nodeHuluData = @json($nodeHulu ?? null);
     const nodeHilirData = @json($nodeHilir ?? null);
@@ -423,22 +427,8 @@
         }
     }
 
-    function isLogOnline(logData) {
-        if (!logData) return false;
-
-        const syncStatus = String(logData.SYNC_STATUS || "").toUpperCase();
-        if (syncStatus === "OFFLINE") return false;
-
-        const rawTime = getRawLogTimestamp(logData);
-        if (!rawTime) return false;
-
-        const logTime = parseLogTime(rawTime);
-        if (!logTime || Number.isNaN(logTime.getTime())) return false;
-
-        const now = new Date();
-        const timeoutMs = 5 * 60 * 1000; // 5 menit
-
-        return (now - logTime) <= timeoutMs;
+    function isDeviceOnline(device) {
+        return !backendError && device?.DEVICE_STATUS === "ONLINE";
     }
 
     function normalizeWaterStatus(status) {
@@ -465,30 +455,18 @@
 
     function updateStatusBadge(element, isOnline, logData) {
         if (!element) return;
-
-        if (!logData) {
-            element.innerText = "NO DATA";
-            element.style.backgroundColor = "#94a3b8";
-            return;
-        }
-
-        if (!isOnline) {
-            element.innerText = "OFFLINE";
-            element.style.backgroundColor = "#94a3b8";
-            return;
-        }
-
-        const waterStatus = normalizeWaterStatus(logData.WATER_STATUS);
-        element.innerText = waterStatus;
-        element.style.backgroundColor = getWaterStatusColor(waterStatus);
+        const status = normalizeWaterStatus(logData?.WATER_STATUS);
+        element.innerText = status;
+        element.style.backgroundColor = getWaterStatusColor(status);
+        element.title = "Status berdasarkan pembacaan terakhir, bukan jaminan kondisi saat ini";
     }
 
-    function updateOnlineBadge(elementId, isOnline) {
+    function updateOnlineBadge(elementId, device) {
         const badge = document.getElementById(elementId);
         if (!badge) return;
-
-        badge.innerText = isOnline ? "🟢 ONLINE" : "🔴 OFFLINE";
-        badge.style.backgroundColor = isOnline ? "rgba(255, 255, 255, 0.2)" : "var(--danger-color)";
+        const online = isDeviceOnline(device);
+        badge.innerText = backendError ? "⚠ KONEKSI DATA GAGAL" : !device ? "🟡 UNKNOWN" : online ? "🟢 ONLINE" : "🔴 OFFLINE";
+        badge.style.backgroundColor = backendError || !device ? "#64748b" : online ? "rgba(255, 255, 255, 0.2)" : "var(--danger-color)";
     }
 
     function updateBatteryBadge(elementId, logData) {
@@ -503,7 +481,7 @@
 
         const num = Number(String(rawBatt).replace("%", "").trim());
         if (Number.isNaN(num)) {
-            badge.innerHTML = `<i class="fas fa-battery-half"></i> ${rawBatt}`;
+            badge.textContent = "N/A";
             return;
         }
 
@@ -516,25 +494,21 @@
         badge.innerHTML = `<i class="fas ${icon}"></i> ${pct}%`;
     }
 
-    function setSensorValue(element, value, unit, isNodeOnline) {
+    function setSensorValue(element, value, unit, device, field) {
         if (!element) return;
-
+        const diagnostic = isDeviceOnline(device) ? device?.SENSOR_ACTIVE?.[field] : null;
         const hasData = value !== undefined && value !== null && value !== "";
-
-        if (!isNodeOnline) {
-            element.innerText = hasData ? `${value}${unit}` : "--";
-            element.style.color = "#ef4444";
-            return;
+        element.innerText = hasData ? `${value}${unit}` : "--";
+        element.style.color = diagnostic === false ? "#ef4444" : diagnostic === true ? "" : "#64748b";
+        const label = diagnostic === true ? "Online" : diagnostic === false ? "Offline" : "Unknown";
+        element.title = `Sensor: ${label}; nilai pembacaan terakhir`;
+        let note = element.parentElement.querySelector(".sensor-diagnostic");
+        if (!note) {
+            note = document.createElement("small");
+            note.className = "sensor-diagnostic";
+            element.after(note);
         }
-
-        if (!hasData) {
-            element.innerText = "OFF";
-            element.style.color = "#ef4444";
-            return;
-        }
-
-        element.innerText = `${value}${unit}`;
-        element.style.color = "";
+        note.textContent = `Sensor: ${label}`;
     }
 
     function updateCamera(node, isOnline, logData) {
@@ -545,14 +519,14 @@
 
         const cameraUrl = logData && logData.CAM_MONITOR ? logData.CAM_MONITOR : "";
 
-        if (isOnline && cameraUrl) {
+        if (isOnline && /^https:\/\//i.test(cameraUrl)) {
             if (stream.src !== cameraUrl) {
                 stream.src = cameraUrl;
             }
             stream.style.display = "block";
             placeholder.style.display = "none";
         } else {
-            stream.src = "";
+            stream.removeAttribute("src");
             stream.style.display = "none";
             placeholder.style.display = "block";
         }
@@ -566,7 +540,7 @@
         const logDate = parseLogTime(rawTime);
 
         if (logDate && !Number.isNaN(logDate.getTime())) {
-            lastUpdateEl.innerHTML = `<i class="fas fa-clock"></i> Data Sensor: ${logDate.toLocaleTimeString("id-ID")}`;
+            lastUpdateEl.innerHTML = `<i class="fas fa-clock"></i> Data Sensor Terakhir: ${logDate.toLocaleString("id-ID")}`;
         } else {
             lastUpdateEl.innerHTML = `<i class="fas fa-clock"></i> Belum ada data`;
         }
@@ -575,9 +549,7 @@
     function renderHistoryChart(historyRows) {
         if (!chart) return;
 
-        if (!Array.isArray(historyRows) || historyRows.length === 0) {
-            return;
-        }
+        if (!Array.isArray(historyRows)) historyRows = [];
 
         const labels = [];
         const values = [];
@@ -585,7 +557,8 @@
         historyRows.forEach((row) => {
             if (row.WATER_LEVEL === undefined || row.WATER_LEVEL === null) return;
 
-            const dateObj = parseLogTime(getRawLogTimestamp(row)) || new Date();
+            const dateObj = parseLogTime(getRawLogTimestamp(row));
+            if (!dateObj || !Number.isFinite(dateObj.getTime())) return;
             const timeString = `${String(dateObj.getHours()).padStart(2, "0")}:${String(dateObj.getMinutes()).padStart(2, "0")}`;
 
             labels.push(timeString);
@@ -598,21 +571,21 @@
     }
 
     function refreshUI() {
-        const isHuluOnline = isLogOnline(latestHuluLog);
-        const isHilirOnline = isLogOnline(latestHilirLog);
+        const isHuluOnline = isDeviceOnline(huluDevice);
+        const isHilirOnline = isDeviceOnline(hilirDevice);
 
-        setSensorValue(huluLevel, latestHuluLog?.WATER_LEVEL, " cm", isHuluOnline);
-        setSensorValue(huluFlow, latestHuluLog?.WATER_FLOW, " L/min", isHuluOnline);
-        setSensorValue(document.getElementById("huluRain"), latestHuluLog?.RAIN_OMBROMETER, "", isHuluOnline);
-        setSensorValue(document.getElementById("huluWind"), latestHuluLog?.WIND_ANEMOMETER, "", isHuluOnline);
+        setSensorValue(huluLevel, latestHuluLog?.WATER_LEVEL, " cm", huluDevice, "WATER_LEVEL");
+        setSensorValue(huluFlow, latestHuluLog?.WATER_FLOW, " L/min", huluDevice, "WATER_FLOW");
+        setSensorValue(document.getElementById("huluRain"), latestHuluLog?.RAIN_OMBROMETER, "", huluDevice, "RAIN_OMBROMETER");
+        setSensorValue(document.getElementById("huluWind"), latestHuluLog?.WIND_ANEMOMETER, "", huluDevice, "WIND_ANEMOMETER");
 
-        setSensorValue(hilirLevel, latestHilirLog?.WATER_LEVEL, " cm", isHilirOnline);
-        setSensorValue(hilirFlow, latestHilirLog?.WATER_FLOW, " L/min", isHilirOnline);
-        setSensorValue(document.getElementById("hilirRain"), latestHilirLog?.RAIN_OMBROMETER, "", isHilirOnline);
-        setSensorValue(document.getElementById("hilirWind"), latestHilirLog?.WIND_ANEMOMETER, "", isHilirOnline);
+        setSensorValue(hilirLevel, latestHilirLog?.WATER_LEVEL, " cm", hilirDevice, "WATER_LEVEL");
+        setSensorValue(hilirFlow, latestHilirLog?.WATER_FLOW, " L/min", hilirDevice, "WATER_FLOW");
+        setSensorValue(document.getElementById("hilirRain"), latestHilirLog?.RAIN_OMBROMETER, "", hilirDevice, "RAIN_OMBROMETER");
+        setSensorValue(document.getElementById("hilirWind"), latestHilirLog?.WIND_ANEMOMETER, "", hilirDevice, "WIND_ANEMOMETER");
 
-        updateOnlineBadge("huluOnlineBadge", isHuluOnline);
-        updateOnlineBadge("hilirOnlineBadge", isHilirOnline);
+        updateOnlineBadge("huluOnlineBadge", huluDevice);
+        updateOnlineBadge("hilirOnlineBadge", hilirDevice);
 
         updateBatteryBadge("huluBatteryBadge", latestHuluLog);
         updateBatteryBadge("hilirBatteryBadge", latestHilirLog);
@@ -631,29 +604,37 @@
     const monitoringDataUrl = "{{ $isStaffLoggedIn ? route('monitoring.data') : route('public.monitoring.data') }}";
 
     async function fetchMonitoringData() {
+        if (fetching) return;
+        fetching = true;
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 8000);
         try {
             const response = await fetch(monitoringDataUrl, {
-                headers: {
-                    "Accept": "application/json",
-                    "X-Requested-With": "XMLHttpRequest"
-                }
+                cache: "no-store",
+                signal: controller.signal,
+                headers: { "Accept": "application/json", "X-Requested-With": "XMLHttpRequest" }
             });
-
-            if (!response.ok) return;
-
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const data = await response.json();
-
-            if (data.hulu !== undefined) latestHuluLog = data.hulu;
-            if (data.hilir !== undefined) latestHilirLog = data.hilir;
-            if (data.huluHistory !== undefined) huluHistory = data.huluHistory;
-
-            refreshUI();
+            if (!data || typeof data !== "object" || !("hulu" in data) || !("hilir" in data)) throw new Error("Invalid monitoring response");
+            latestHuluLog = data.hulu;
+            latestHilirLog = data.hilir;
+            huluHistory = data.huluHistory ?? [];
+            huluDevice = data.huluStatus ?? null;
+            hilirDevice = data.hilirStatus ?? null;
+            backendError = false;
         } catch (error) {
+            backendError = true;
             console.error("Gagal mengambil data monitoring:", error);
+        } finally {
+            clearTimeout(timeout);
+            fetching = false;
+            refreshUI();
         }
     }
 
     refreshUI();
+    fetchMonitoringData();
     const pollingInterval = setInterval(fetchMonitoringData, 5000);
 
     window.addEventListener("beforeunload", () => {
@@ -683,13 +664,13 @@
             color: "#22c55e",
             radius: 8,
             fillOpacity: 0.8
-        }).addTo(leafletMap).bindPopup(`<b>${huluLabel}</b>`);
+        }).addTo(leafletMap).bindPopup(Object.assign(document.createElement("b"), {textContent: huluLabel}));
 
         const hilirMarker = L.circleMarker(hilirCoords, {
             color: "#ef4444",
             radius: 8,
             fillOpacity: 0.8
-        }).addTo(leafletMap).bindPopup(`<b>${hilirLabel}</b>`);
+        }).addTo(leafletMap).bindPopup(Object.assign(document.createElement("b"), {textContent: hilirLabel}));
 
         setInterval(() => {
             huluMarker.setRadius(huluMarker.options.radius === 8 ? 11 : 8);

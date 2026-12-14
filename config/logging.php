@@ -51,6 +51,14 @@ return [
     */
 
     'channels' => [
+	'mqtt' => [
+    'driver' => 'daily',
+    'path' => storage_path('logs/mqtt.log'),
+    'level' => 'info',
+    'days' => 14,
+    'permission' => 0600,
+    'locking' => true,
+],
 
         'stack' => [
             'driver' => 'stack',

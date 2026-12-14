@@ -25,3 +25,43 @@ _ide_helper.php
 Homestead.json
 Homestead.yaml
 Thumbs.db
+
+# Deluvion environment
+.env.*
+!.env.example
+
+# Certificates and credentials
+/certs/
+/secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Backup and temporary files
+*.bak
+*.bak-*
+*.backup
+*.backup-*
+*.old
+*.orig
+*.swp
+*.tmp
+*~
+
+# Database dumps
+*.dump
+*.sql.gz
+
+# Laravel runtime files
+/storage/logs/*
+!/storage/logs/.gitignore
+
+/storage/framework/cache/data/*
+!/storage/framework/cache/data/.gitignore
+
+/storage/framework/sessions/*
+!/storage/framework/sessions/.gitignore
+
+/storage/framework/views/*
+!/storage/framework/views/.gitignore

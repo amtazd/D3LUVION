@@ -526,7 +526,8 @@
     const CSRF_TOKEN = "{{ csrf_token() }}";
     const URL_DEVICES_DATA = "{{ url('/devices/data') }}";
     const URL_STORE_DEVICE = "{{ url('/devices') }}";
-    const SENSOR_TIMEOUT_MS = 5 * 60 * 1000; // 5 menit
+    let backendAvailable = false;
+    let requestPending = false;
 
     let latestNodes = [];
 
@@ -562,7 +563,7 @@
     }
 
     function formatNodeTitle(node) {
-        const rawTitle = String(node.LOCATION || "").trim();
+        const rawTitle = String(node.REGION || node.LOCATION || "").trim();
         return rawTitle || `Node ${node.NODE_ID ?? "-"}`;
     }
 
@@ -572,28 +573,15 @@
         return `NODE ID: ${nodeId} • SITE: ${site}`;
     }
 
-    function parseTimestampWib(value) {
-        if (!value) return null;
-        if (typeof value === "string") {
-            const normalized = value.includes("T") ? value : value.replace(" ", "T");
-            const parsed = new Date(normalized);
-            return Number.isNaN(parsed.getTime()) ? null : parsed;
-        }
-        return null;
-    }
 
-    function isWithinFiveMinutes(node) {
-        const time = parseTimestampWib(node.TIME_RAN || node.TIME_RAB || node.TIME_STE);
-        if (!time) return false;
-        return (new Date() - time) <= SENSOR_TIMEOUT_MS;
-    }
 
     function isNodeActive(node) {
-        const syncStatus = String(node.SYNC_STATUS || "").toUpperCase();
-        if (syncStatus === "OFFLINE") {
-            return false;
-        }
-        return isWithinFiveMinutes(node);
+        if (!backendAvailable) return null;
+
+        if (node.DEVICE_STATUS === "ONLINE") return true;
+        if (node.DEVICE_STATUS === "OFFLINE") return false;
+
+        return null;
     }
 
     function hasValue(val) {
@@ -601,32 +589,30 @@
     }
 
     function getSensorStatuses(node, nodeActive) {
-        if (!nodeActive) {
-            return {
-                lvl: false,
-                flow: false,
-                rain: false,
-                wind: false,
-                siren: false
-            };
+        const map = node.SENSOR_ACTIVE || {};
+
+        function diagnostic(field) {
+            if (nodeActive !== true) return null;
+            return typeof map[field] === "boolean"
+                ? map[field]
+                : null;
         }
 
-        const freshMap = node.SENSOR_ACTIVE || null;
-        const recent = isWithinFiveMinutes(node);
-
         return {
-            lvl: freshMap ? Boolean(freshMap.WATER_LEVEL) : (hasValue(node.WATER_LEVEL) && recent),
-            flow: freshMap ? Boolean(freshMap.WATER_FLOW) : (hasValue(node.WATER_FLOW) && recent),
-            rain: freshMap ? Boolean(freshMap.RAIN_OMBROMETER) : (hasValue(node.RAIN_OMBROMETER) && recent),
-            wind: freshMap ? Boolean(freshMap.WIND_ANEMOMETER) : (hasValue(node.WIND_ANEMOMETER) && recent),
-            siren: freshMap
-                ? Boolean(freshMap.SIRINE_STATUS)
-                : (node.SIRINE_STATUS !== null && node.SIRINE_STATUS !== undefined && recent)
+            lvl: diagnostic("WATER_LEVEL"),
+            flow: diagnostic("WATER_FLOW"),
+            rain: diagnostic("RAIN_OMBROMETER"),
+            wind: diagnostic("WIND_ANEMOMETER"),
+            siren: diagnostic("SIRINE_STATUS")
         };
     }
 
     function getBatteryInfo(node) {
-        const rawBatt = node.BATTERY;
+        const rawBatt =
+            isNodeActive(node) === true &&
+            node.SENSOR_ACTIVE?.BATTERY === true
+                ? node.BATTERY
+                : null;
         let percent = null;
 
         if (hasValue(rawBatt)) {
@@ -680,39 +666,66 @@
     }
 
     function getMaintenanceStatus(node, active, batteryInfo, sensors) {
-        if (node.NEEDS_MAINTENANCE === true || String(node.MAINTENANCE_STATUS || "").toUpperCase() === "NEEDED") {
+        if (active === null) {
+            return {
+                needed: null,
+                reason: "Status perangkat belum dapat diverifikasi"
+            };
+        }
+
+        if (
+            node.NEEDS_MAINTENANCE === true ||
+            String(node.MAINTENANCE_STATUS || "").toUpperCase() === "NEEDED"
+        ) {
             return {
                 needed: true,
                 reason: node.MAINTENANCE_NOTE || "Ditandai perlu pengecekan"
             };
         }
 
-        const issues = [];
-
-        if (!active) {
-            issues.push("Node offline (>5 menit tanpa data)");
+        if (active === false) {
+            return {
+                needed: true,
+                reason: "Node offline, heartbeat tidak tersedia"
+            };
         }
+
+        const issues = [];
 
         if (batteryInfo.percent !== null && batteryInfo.percent < 25) {
             issues.push(`Baterai lemah (${batteryInfo.percent}%)`);
         }
 
-        if (active) {
-            const offlineSensors = [];
-            if (!sensors.lvl) offlineSensors.push("Water Level");
-            if (!sensors.flow) offlineSensors.push("Water Flow");
-            if (!sensors.rain) offlineSensors.push("Rain");
-            if (!sensors.wind) offlineSensors.push("Wind");
+        const labels = {
+            lvl: "Water Level",
+            flow: "Water Flow",
+            rain: "Rain",
+            wind: "Wind",
+            siren: "Siren"
+        };
 
-            if (offlineSensors.length > 0) {
-                issues.push(`Sensor ${offlineSensors.join(", ")} offline (>5 mnt)`);
-            }
+        const failed = Object.keys(labels)
+            .filter(key => sensors[key] === false)
+            .map(key => labels[key]);
+
+        if (failed.length > 0) {
+            issues.push(`Sensor ${failed.join(", ")} perlu diperiksa`);
         }
 
         if (issues.length > 0) {
             return {
                 needed: true,
-                reason: issues[0]
+                reason: issues.join("; ")
+            };
+        }
+
+        if (
+            Object.values(sensors).some(value => value === null) ||
+            batteryInfo.percent === null
+        ) {
+            return {
+                needed: null,
+                reason: "Diagnostik perangkat belum lengkap"
             };
         }
 
@@ -723,12 +736,32 @@
     }
 
     function getMiniTagHtml(label, isAvailable) {
+        const state = isAvailable === true
+            ? "online"
+            : isAvailable === false ? "offline" : "";
+
+        const icon = isAvailable === true
+            ? "fa-check-circle"
+            : isAvailable === false
+                ? "fa-times-circle"
+                : "fa-question-circle";
+
+        const text = isAvailable === true
+            ? "Online"
+            : isAvailable === false ? "Off" : "Unknown";
+
         return `
-            <span class="sensor-mini-tag ${isAvailable ? "online" : "offline"}">
-                <i class="fas ${isAvailable ? "fa-check-circle" : "fa-times-circle"}"></i>
-                ${label}: ${isAvailable ? "Online" : "Off"}
+            <span class="sensor-mini-tag ${state}">
+                <i class="fas ${icon}"></i>
+                ${label}: ${text}
             </span>
         `;
+    }
+
+    function escapeHtml(value) {
+        const element = document.createElement("div");
+        element.textContent = String(value ?? "");
+        return element.innerHTML;
     }
 
     function renderNodeCards() {
@@ -771,12 +804,12 @@
                 <div class="admin-node-card ${accentClass}">
                     <div class="node-header-row">
                         <div class="node-title-area">
-                            <span class="badge">${formatNodeBadge(node)}</span>
-                            <h3>${formatNodeTitle(node)}</h3>
-                            <p>${formatNodeSubtitle(node)}</p>
+                            <span class="badge">${escapeHtml(formatNodeBadge(node))}</span>
+                            <h3>${escapeHtml(formatNodeTitle(node))}</h3>
+                            <p>${escapeHtml(formatNodeSubtitle(node))}</p>
                         </div>
-                        <div class="status-badge ${active ? "online" : "offline"}">
-                            ${active ? "ONLINE" : "OFFLINE"}
+                        <div class="status-badge ${active === true ? "online" : active === false ? "offline" : ""}">
+                            ${active === true ? "ONLINE" : active === false ? "OFFLINE" : "UNKNOWN"}
                         </div>
                     </div>
 
@@ -795,11 +828,11 @@
                         </div>
 
                         <div class="maintenance-row">
-                            <span class="maint-pill ${maintenance.needed ? "needed" : "ok"}">
-                                <i class="fas ${maintenance.needed ? "fa-tools" : "fa-check-shield"}"></i>
-                                ${maintenance.needed ? "Perlu Maintenance" : "Tidak Perlu Maintenance"}
+                            <span class="maint-pill ${maintenance.needed === true ? "needed" : maintenance.needed === false ? "ok" : ""}">
+                                <i class="fas ${maintenance.needed === true ? "fa-tools" : maintenance.needed === false ? "fa-check-shield" : "fa-question-circle"}"></i>
+                                ${maintenance.needed === true ? "Perlu Maintenance" : maintenance.needed === false ? "Tidak Perlu Maintenance" : "Belum Terverifikasi"}
                             </span>
-                            <span class="maint-reason">${maintenance.reason}</span>
+                            <span class="maint-reason">${escapeHtml(maintenance.reason)}</span>
                         </div>
                     </div>
 
@@ -816,9 +849,17 @@
     }
 
     async function fetchDevicesData() {
+        if (requestPending) return;
+        requestPending = true;
+
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 8000);
+
         try {
             const response = await fetch(URL_DEVICES_DATA, {
-                headers: { "Accept": "application/json" }
+                headers: { "Accept": "application/json" },
+                cache: "no-store",
+                signal: controller.signal
             });
 
             if (!response.ok) {
@@ -826,10 +867,20 @@
             }
 
             const result = await response.json();
-            latestNodes = result.nodes || [];
+            if (!Array.isArray(result.nodes)) {
+                throw new Error("Invalid devices response");
+            }
+
+            latestNodes = result.nodes;
+            backendAvailable = true;
             renderNodeCards();
         } catch (err) {
             console.error("Gagal memuat data perangkat:", err);
+            backendAvailable = false;
+
+            if (latestNodes.length > 0) {
+                renderNodeCards();
+            }
             if (latestNodes.length === 0 && nodeList) {
                 nodeList.innerHTML = `
                     <div class="admin-node-card">
@@ -843,6 +894,9 @@
                     </div>
                 `;
             }
+        } finally {
+            clearTimeout(timeout);
+            requestPending = false;
         }
     }
 
@@ -883,7 +937,7 @@
 
             const payload = {
                 site: document.getElementById("newSite").value.trim(),
-                location: document.getElementById("newLocation").value.trim(),
+                region: document.getElementById("newLocation").value.trim(),
                 latitude: document.getElementById("newLatitude").value.trim() || null,
                 longitude: document.getElementById("newLongitude").value.trim() || null,
             };
