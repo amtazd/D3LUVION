@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\DeviceAvailabilityService;
+use App\Services\PhotoStorageService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -18,7 +19,8 @@ class DashboardController extends Controller
     private const HILIR_NODE_ID    = '2';
 
     public function __construct(
-        private readonly DeviceAvailabilityService $deviceAvailability
+        private readonly DeviceAvailabilityService $deviceAvailability,
+        private readonly PhotoStorageService $photoStorage
     ) {
     }
 
@@ -62,18 +64,28 @@ class DashboardController extends Controller
             ->orderByDesc('IDM')
             ->first();
 
-        if ($latest && empty(trim((string) ($latest->CAM_MONITOR ?? '')))) {
-            $latestCamUrl = DB::table(self::TABLE_MONITORING)
-                ->where('NODE_ID', $nodeId)
-                ->whereNotNull('CAM_MONITOR')
-                ->where('CAM_MONITOR', '!=', '')
-                ->orderByRaw('"TIME_RAN" DESC NULLS LAST')
-                ->orderByDesc('IDM')
-                ->value('CAM_MONITOR');
+        if (!$latest) {
+            return null;
+        }
 
-            if ($latestCamUrl) {
-                $latest->CAM_MONITOR = $latestCamUrl;
-            }
+        $photo = DB::table(self::TABLE_MONITORING)
+            ->where('NODE_ID', $nodeId)
+            ->whereNotNull('CAM_MONITOR')
+            ->whereRaw(
+                '"CAM_MONITOR" ~* ?',
+                ['^node_[^/]+/[0-9]{4}/[0-9]{2}/[0-9]{2}/[^/]+[.]jpg$']
+            )
+            ->orderByRaw('"TIME_RAN" DESC NULLS LAST')
+            ->orderByDesc('IDM')
+            ->first(['CAM_MONITOR', 'TIME_RAN']);
+
+        $latest->PHOTO_URL = $this->photoStorage
+            ->publicUrl($photo->CAM_MONITOR ?? null);
+
+        $latest->PHOTO_TIME_RAN = $photo->TIME_RAN ?? null;
+
+        if (empty(trim((string) ($latest->CAM_MONITOR ?? ''))) && $photo) {
+            $latest->CAM_MONITOR = $photo->CAM_MONITOR;
         }
 
         return $latest;
@@ -408,9 +420,14 @@ class DashboardController extends Controller
 
         // 1. Ambil riwayat sensor & kamera dari RECORDS_MONITORING_DELUVION
         $sensorLogs = DB::table(self::TABLE_MONITORING)
+            ->orderByDesc('TIME_RAN')
             ->orderByDesc('IDM')
             ->limit(500)
             ->get();
+
+        $sensorLogs->each(function ($row) {
+            $row->PHOTO_URL = $this->photoStorage->publicUrl($row->CAM_MONITOR ?? null);
+        });
 
         // 2. Ambil riwayat aktivitas admin dari AUDIT_TRAIL_DELUVION + nama admin dari USER_ACCESS
         $webLogs = collect();
