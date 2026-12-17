@@ -1,6 +1,6 @@
 @extends('layouts.app')
 
-@section('title', $nodeHilir->REGION ?? 'BPI PAMULANG')
+@section('title', $nodeHilir->REGION ?? $nodeHulu->REGION ?? 'Monitoring Sensor')
 
 @section('content')
 @php
@@ -74,6 +74,15 @@
         margin-top: 6px;
     }
 
+    .node-last-update {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 11px;
+        opacity: 0.88;
+        margin-top: 6px;
+    }
+
     .battery-chip {
         display: inline-flex;
         align-items: center;
@@ -104,7 +113,7 @@
 
     /* Item lokasi mode read-only (publik) */
     .location-item.readonly-item {
-        cursor: default;
+        cursor: pointer;
     }
 </style>
 
@@ -116,11 +125,14 @@
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 8px;">
             <div class="status-card interactive-card">
                 <div>
-                    <h2>{{ $nodeHulu->REGION ?? 'Setu Pamulang' }}</h2>
-                    <p>Hulu{{ isset($nodeHulu->SITE) ? ' • Site ' . $nodeHulu->SITE : '' }}</p>
+                    <h2 id="huluRegionTitle">{{ $nodeHulu->REGION ?? 'Node Hulu' }}</h2>
+                    <p id="huluSiteSubtitle">Hulu{{ isset($nodeHulu->SITE) ? ' • Site ' . $nodeHulu->SITE : '' }}</p>
                     <div class="status-meta-row">
                         <div class="online-badge" id="huluOnlineBadge">🟡 MEMUAT</div>
                         <span class="battery-chip" id="huluBatteryBadge"><i class="fas fa-battery-half"></i> --%</span>
+                    </div>
+                    <div class="node-last-update" id="huluLastUpdate">
+                        <i class="fas fa-clock"></i> Update: --
                     </div>
                 </div>
                 <div class="status-badge" id="huluStatus">MENUNGGU</div>
@@ -128,11 +140,14 @@
 
             <div class="status-card interactive-card">
                 <div>
-                    <h2>{{ $nodeHilir->REGION ?? 'BPI PAMULANG' }}</h2>
-                    <p>Hilir{{ isset($nodeHilir->SITE) ? ' • Site ' . $nodeHilir->SITE : '' }}</p>
+                    <h2 id="hilirRegionTitle">{{ $nodeHilir->REGION ?? 'Node Hilir' }}</h2>
+                    <p id="hilirSiteSubtitle">Hilir{{ isset($nodeHilir->SITE) ? ' • Site ' . $nodeHilir->SITE : '' }}</p>
                     <div class="status-meta-row">
                         <div class="online-badge" id="hilirOnlineBadge">🟡 MEMUAT</div>
                         <span class="battery-chip" id="hilirBatteryBadge"><i class="fas fa-battery-half"></i> --%</span>
+                    </div>
+                    <div class="node-last-update" id="hilirLastUpdate">
+                        <i class="fas fa-clock"></i> Update: --
                     </div>
                 </div>
                 <div class="status-badge" id="hilirStatus">MENUNGGU</div>
@@ -240,9 +255,9 @@
                 </div>
             </div>
 
-            <!-- Kanan: Prediksi Kenaikan Air Chart -->
+            <!-- Kanan: Grafik Ketinggian Air 2 Node (Hulu & Hilir) -->
             <div class="chart-card interactive-card" style="margin: 0; min-height: 200px;">
-                <div class="section-title" style="margin-bottom: 0;">Prediksi Kenaikan Air (Hulu)</div>
+                <div class="section-title" style="margin-bottom: 0;">Grafik Ketinggian Air (Hulu & Hilir)</div>
 
                 <div style="display: flex; gap: 16px; align-items: center; flex-wrap: wrap;">
                     <span id="lastUpdateText" style="font-size: 13px; color: var(--text-secondary); background: white; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--border-color);">
@@ -250,13 +265,15 @@
                     </span>
 
                     <div class="status-legend" style="margin: 0;">
+                        <span><span style="display:inline-block; width:10px; height:10px; background:#2563eb; border-radius:50%;"></span> Hulu </span>
+                        <span><span style="display:inline-block; width:10px; height:10px; background:#10b981; border-radius:50%;"></span> Hilir </span>
                         <span><span style="display:inline-block; width:10px; height:10px; background:#22c55e; border:1px solid #16a34a;"></span> Aman </span>
                         <span><span style="display:inline-block; width:10px; height:10px; background:#eab308; border:1px solid #ca8a04;"></span> Siaga </span>
                         <span><span style="display:inline-block; width:10px; height:10px; background:#ef4444; border:1px solid #dc2626;"></span> Darurat </span>
                     </div>
                 </div>
 
-                <div style="position: relative; height: 150px; width: 100%;">
+                <div style="position: relative; height: 165px; width: 100%; margin-top: 8px;">
                     <canvas id="predictionChart"></canvas>
                 </div>
             </div>
@@ -265,7 +282,7 @@
 
     <!-- Side Column -->
     <div class="side-column">
-        <!-- Lokasi Lain (Dinamis dari LOCATIONS_DELUVION kolom REGION) -->
+        <!-- Lokasi Lain (Dinamis dari LOCATIONS_DELUVION, klik untuk fetch sesuai NODE_ID / SITE) -->
         <div class="widget-card">
             <h3 class="section-title">Lokasi lain</h3>
 
@@ -273,10 +290,10 @@
                 @forelse(($otherLocations ?? []) as $loc)
                     @php
                         $locName = $loc->REGION ?: ('Node ' . $loc->NODE_ID);
-                        $locSlug = \Illuminate\Support\Str::slug($locName);
                     @endphp
                     <div class="location-item interactive-card {{ !$isStaffLoggedIn ? 'readonly-item' : '' }}"
-                         @if($isStaffLoggedIn) onclick="window.location.href='{{ route('location.detail', $locSlug) }}'" @endif>
+                         style="cursor: pointer;"
+                         onclick="selectLocationNode('{{ $loc->NODE_ID }}', '{{ addslashes((string) ($loc->SITE ?? '')) }}', '{{ addslashes((string) ($loc->REGION ?? '')) }}')">
                         <div class="location-icon"><i class="fas fa-map-marker-alt"></i></div>
 
                         <div class="location-info">
@@ -286,7 +303,8 @@
                     </div>
                 @empty
                     <div class="location-item interactive-card {{ !$isStaffLoggedIn ? 'readonly-item' : '' }}"
-                         @if($isStaffLoggedIn) onclick="window.location.href='{{ route('location.detail', 'puri-cinere') }}'" @endif>
+                         style="cursor: pointer;"
+                         onclick="selectLocationNode('', '', 'Puri Cinere Hijau')">
                         <div class="location-icon"><i class="fas fa-map-marker-alt"></i></div>
 
                         <div class="location-info">
@@ -296,7 +314,8 @@
                     </div>
 
                     <div class="location-item interactive-card {{ !$isStaffLoggedIn ? 'readonly-item' : '' }}"
-                         @if($isStaffLoggedIn) onclick="window.location.href='{{ route('location.detail', 'permata-depok') }}'" @endif>
+                         style="cursor: pointer;"
+                         onclick="selectLocationNode('', '', 'Permata Depok Sektor Nilam')">
                         <div class="location-icon"><i class="fas fa-map-marker-alt"></i></div>
 
                         <div class="location-info">
@@ -343,20 +362,27 @@
     // Data awal dari Laravel Controller (Supabase)
     let latestHuluLog = @json($latestHulu ?? null);
     let latestHilirLog = @json($latestHilir ?? null);
-    let huluDevice = null;
-    let hilirDevice = null;
+    let huluDevice = @json($huluStatus ?? null);
+    let hilirDevice = @json($hilirStatus ?? null);
     let backendError = false;
     let fetching = false;
+    let activeAbortController = null;
     let huluHistory = @json($huluHistory ?? []);
-    const nodeHuluData = @json($nodeHulu ?? null);
-    const nodeHilirData = @json($nodeHilir ?? null);
+    let hilirHistory = @json($hilirHistory ?? []);
+    let nodeHuluData = @json($nodeHulu ?? null);
+    let nodeHilirData = @json($nodeHilir ?? null);
+
+    // Filter parameter aktif berdasarkan card Lokasi Lain yang diklik
+    let selectedNodeId = "";
+    let selectedSite = "";
+    let selectedRegion = "";
 
     // Koordinat dari LOCATIONS_DELUVION (fallback ke koordinat default jika kosong)
-    const huluCoords = [
+    let huluCoords = [
         nodeHuluData?.LATITUDE ? parseFloat(nodeHuluData.LATITUDE) : -6.342,
         nodeHuluData?.LONGITUDE ? parseFloat(nodeHuluData.LONGITUDE) : 106.738
     ];
-    const hilirCoords = [
+    let hilirCoords = [
         nodeHilirData?.LATITUDE ? parseFloat(nodeHilirData.LATITUDE) : -6.350,
         nodeHilirData?.LONGITUDE ? parseFloat(nodeHilirData.LONGITUDE) : 106.745
     ];
@@ -369,28 +395,52 @@
             type: "line",
             data: {
                 labels: [],
-                datasets: [{
-                    label: "Tinggi Air Hulu (cm)",
-                    data: [],
-                    borderColor: "#2563eb",
-                    backgroundColor: "rgba(37, 99, 235, 0.1)",
-                    borderWidth: 2,
-                    fill: true,
-                    tension: 0.4,
-                    pointBackgroundColor: "#2563eb",
-                    pointBorderColor: "#fff",
-                }]
+                datasets: [
+                    {
+                        label: "Hulu (cm)",
+                        data: [],
+                        borderColor: "#2563eb",
+                        backgroundColor: "rgba(37, 99, 235, 0.12)",
+                        borderWidth: 2,
+                        fill: true,
+                        tension: 0.35,
+                        spanGaps: true,
+                        pointRadius: 3,
+                        pointBackgroundColor: "#2563eb",
+                        pointBorderColor: "#fff",
+                    },
+                    {
+                        label: "Hilir (cm)",
+                        data: [],
+                        borderColor: "#10b981",
+                        backgroundColor: "rgba(16, 185, 129, 0.12)",
+                        borderWidth: 2,
+                        fill: true,
+                        tension: 0.35,
+                        spanGaps: true,
+                        pointRadius: 3,
+                        pointBackgroundColor: "#10b981",
+                        pointBorderColor: "#fff",
+                    }
+                ]
             },
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
+                interaction: {
+                    mode: "index",
+                    intersect: false
+                },
                 scales: {
                     y: {
                         beginAtZero: true,
-                        max: 200,
+                        suggestedMax: 150,
                         grid: {
                             borderDash: [2, 4],
                             color: "#e5e7eb"
+                        },
+                        ticks: {
+                            callback: (val) => `${val} cm`
                         }
                     },
                     x: {
@@ -401,7 +451,23 @@
                 },
                 plugins: {
                     legend: {
-                        display: false
+                        display: true,
+                        position: "top",
+                        labels: {
+                            boxWidth: 12,
+                            font: {
+                                size: 11,
+                                weight: "600"
+                            }
+                        }
+                    },
+                    tooltip: {
+                        callbacks: {
+                            label: (context) => {
+                                const val = context.parsed.y;
+                                return `${context.dataset.label}: ${val !== null ? val + " cm" : "--"}`;
+                            }
+                        }
                     }
                 }
             }
@@ -413,9 +479,9 @@
         return logData.TIME_RAN || logData.TIME_STE || logData.TIME_RAB || logData.EXTRACTED || null;
     }
 
-function parseLogTime(value) {
-    try {
-        if (!value) return null;
+    function parseLogTime(value) {
+        try {
+            if (!value) return null;
 
         if (typeof value === "string") {
             let timestamp = value.trim()
@@ -423,24 +489,42 @@ function parseLogTime(value) {
                 .replace(/(\.\d{3})\d+/, "$1")
                 .replace(/(T.*[+-]\d{2})$/, "$1:00");
 
-            if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(timestamp)) {
-                timestamp += "Z";
+                if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(timestamp)) {
+                    timestamp += "Z";
+                }
+
+                return new Date(timestamp);
             }
 
-            return new Date(timestamp);
+            return new Date(value);
+        } catch (error) {
+            return null;
+        }
+    }
+
+    function formatWibTimestamp(rawValue) {
+        const parsed = parseLogTime(rawValue);
+        if (!parsed || Number.isNaN(parsed.getTime())) {
+            return rawValue ? String(rawValue) : "--";
         }
 
-        return new Date(value);
-    } catch (error) {
-        return null;
+        return parsed.toLocaleString("id-ID", {
+            timeZone: "Asia/Jakarta",
+            day: "2-digit",
+            month: "short",
+            year: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit"
+        }) + " WIB";
     }
-}
+
     function isDeviceOnline(device) {
         return !backendError && device?.DEVICE_STATUS === "ONLINE";
     }
 
     function normalizeWaterStatus(status) {
-        if (!status) return "NO DATA";
+        if (!status) return "OFFLINE";
 
         const value = String(status).trim().toLowerCase();
         if (value === "aman") return "AMAN";
@@ -502,6 +586,19 @@ function parseLogTime(value) {
         badge.innerHTML = `<i class="fas ${icon}"></i> ${pct}%`;
     }
 
+    function updateNodeLastUpdate(elementId, logData) {
+        const el = document.getElementById(elementId);
+        if (!el) return;
+
+        const rawTimeRan = logData?.TIME_RAN ?? null;
+        if (!rawTimeRan) {
+            el.innerHTML = `<i class="fas fa-clock"></i> Update: --`;
+            return;
+        }
+
+        el.innerHTML = `<i class="fas fa-clock"></i> Update: ${formatWibTimestamp(rawTimeRan)}`;
+    }
+
     function setSensorValue(element, value, unit, device, field) {
         if (!element) return;
         const diagnostic = backendError || !device
@@ -525,7 +622,7 @@ function parseLogTime(value) {
         note.textContent = `Sensor: ${label}`;
     }
 
-function updateCamera(node, isOnline, logData) {
+function updateCamera(node, logData) {
     const stream = document.getElementById(node === "hulu" ? "streamHulu" : "streamHilir");
     const placeholder = document.getElementById(node === "hulu" ? "placeholderHulu" : "placeholderHilir");
 
@@ -560,40 +657,127 @@ function updateCamera(node, isOnline, logData) {
         const lastUpdateEl = document.getElementById("lastUpdateText");
         if (!lastUpdateEl) return;
 
-        const logDate = [latestHuluLog, latestHilirLog]
-            .map(log => parseLogTime(getRawLogTimestamp(log)))
-            .filter(date => date && Number.isFinite(date.getTime()))
-            .sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
+        const latestRaw = [latestHuluLog?.TIME_RAN, latestHilirLog?.TIME_RAN]
+            .filter(Boolean)
+            .map(raw => ({ raw, date: parseLogTime(raw) }))
+            .filter(item => item.date && Number.isFinite(item.date.getTime()))
+            .sort((a, b) => b.date.getTime() - a.date.getTime())[0] ?? null;
 
-        if (logDate && !Number.isNaN(logDate.getTime())) {
-            lastUpdateEl.innerHTML = `<i class="fas fa-clock"></i> Data Sensor Terakhir: ${logDate.toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })}`;
+        if (latestRaw) {
+            lastUpdateEl.innerHTML = `<i class="fas fa-clock"></i> Data Sensor Terakhir: ${formatWibTimestamp(latestRaw.raw)}`;
         } else {
             lastUpdateEl.innerHTML = `<i class="fas fa-clock"></i> Belum ada data`;
         }
     }
 
-    function renderHistoryChart(historyRows) {
+    function renderHistoryChart(huluRows, hilirRows) {
         if (!chart) return;
 
-        if (!Array.isArray(historyRows)) historyRows = [];
+        const safeHulu = Array.isArray(huluRows) ? huluRows : [];
+        const safeHilir = Array.isArray(hilirRows) ? hilirRows : [];
 
-        const labels = [];
-        const values = [];
+        // Gabungkan titik waktu unik dari Hulu & Hilir dalam urutan kronologis
+        const timelineMap = new Map();
 
-        historyRows.forEach((row) => {
-            if (row.WATER_LEVEL === undefined || row.WATER_LEVEL === null) return;
+        const formatAxisTime = (dateObj) => {
+            const wibStr = dateObj.toLocaleTimeString("id-ID", {
+                timeZone: "Asia/Jakarta",
+                hour: "2-digit",
+                minute: "2-digit",
+                hour12: false
+            });
+            return wibStr.replace(".", ":");
+        };
 
+        safeHulu.forEach((row) => {
+            if (row.WATER_LEVEL === undefined || row.WATER_LEVEL === null || row.WATER_LEVEL === "") return;
             const dateObj = parseLogTime(getRawLogTimestamp(row));
             if (!dateObj || !Number.isFinite(dateObj.getTime())) return;
-            const timeString = `${String(dateObj.getHours()).padStart(2, "0")}:${String(dateObj.getMinutes()).padStart(2, "0")}`;
 
-            labels.push(timeString);
-            values.push(Number(row.WATER_LEVEL));
+            const bucketKey = Math.floor(dateObj.getTime() / 60000);
+            const entry = timelineMap.get(bucketKey) || {
+                ts: dateObj.getTime(),
+                label: formatAxisTime(dateObj),
+                hulu: null,
+                hilir: null
+            };
+            entry.hulu = Number(row.WATER_LEVEL);
+            timelineMap.set(bucketKey, entry);
         });
 
-        chart.data.labels = labels;
-        chart.data.datasets[0].data = values;
+        safeHilir.forEach((row) => {
+            if (row.WATER_LEVEL === undefined || row.WATER_LEVEL === null || row.WATER_LEVEL === "") return;
+            const dateObj = parseLogTime(getRawLogTimestamp(row));
+            if (!dateObj || !Number.isFinite(dateObj.getTime())) return;
+
+            const bucketKey = Math.floor(dateObj.getTime() / 60000);
+            const entry = timelineMap.get(bucketKey) || {
+                ts: dateObj.getTime(),
+                label: formatAxisTime(dateObj),
+                hulu: null,
+                hilir: null
+            };
+            entry.hilir = Number(row.WATER_LEVEL);
+            timelineMap.set(bucketKey, entry);
+        });
+
+        const sortedPoints = Array.from(timelineMap.values())
+            .sort((a, b) => a.ts - b.ts)
+            .slice(-15);
+
+        chart.data.labels = sortedPoints.map(p => p.label);
+        chart.data.datasets[0].label = nodeHuluData?.REGION
+            ? `Hulu (${nodeHuluData.REGION})`
+            : "Hulu (cm)";
+        chart.data.datasets[1].label = nodeHilirData?.REGION
+            ? `Hilir (${nodeHilirData.REGION})`
+            : "Hilir (cm)";
+        chart.data.datasets[0].data = sortedPoints.map(p => p.hulu);
+        chart.data.datasets[1].data = sortedPoints.map(p => p.hilir);
         chart.update("none");
+    }
+
+    function syncSelectedLocationMetadata() {
+        const huluTitle = document.getElementById("huluRegionTitle");
+        const huluSub = document.getElementById("huluSiteSubtitle");
+        const hilirTitle = document.getElementById("hilirRegionTitle");
+        const hilirSub = document.getElementById("hilirSiteSubtitle");
+
+        if (huluTitle && nodeHuluData) {
+            huluTitle.innerText = nodeHuluData.REGION || selectedRegion || "Node Hulu";
+        }
+        if (huluSub && nodeHuluData) {
+            huluSub.innerText = `Hulu${nodeHuluData.SITE ? ' • Site ' + nodeHuluData.SITE : ''}`;
+        }
+
+        if (hilirTitle) {
+            hilirTitle.innerText = nodeHilirData?.REGION || nodeHuluData?.REGION || selectedRegion || "Node Hilir";
+        }
+        if (hilirSub) {
+            hilirSub.innerText = `Hilir${nodeHilirData?.SITE ? ' • Site ' + nodeHilirData.SITE : ''}`;
+        }
+
+        huluCoords = [
+            nodeHuluData?.LATITUDE ? parseFloat(nodeHuluData.LATITUDE) : -6.342,
+            nodeHuluData?.LONGITUDE ? parseFloat(nodeHuluData.LONGITUDE) : 106.738
+        ];
+        hilirCoords = [
+            nodeHilirData?.LATITUDE ? parseFloat(nodeHilirData.LATITUDE) : huluCoords[0],
+            nodeHilirData?.LONGITUDE ? parseFloat(nodeHilirData.LONGITUDE) : huluCoords[1]
+        ];
+
+        if (leafletMap && typeof huluMarker !== "undefined" && typeof hilirMarker !== "undefined") {
+            const huluLabel = nodeHuluData?.REGION
+                ? `${nodeHuluData.REGION} (Site ${nodeHuluData.SITE ?? '-'})`
+                : (nodeHuluData?.SITE ? `Site ${nodeHuluData.SITE}` : 'Node Hulu');
+            const hilirLabel = nodeHilirData?.REGION
+                ? `${nodeHilirData.REGION} (Site ${nodeHilirData.SITE ?? '-'})`
+                : (nodeHilirData?.SITE ? `Site ${nodeHilirData.SITE}` : 'Node Hilir');
+
+            huluMarker.setLatLng(huluCoords).setPopupContent(Object.assign(document.createElement("b"), { textContent: huluLabel }));
+            hilirMarker.setLatLng(hilirCoords).setPopupContent(Object.assign(document.createElement("b"), { textContent: hilirLabel }));
+            leafletMap.flyTo(huluCoords, 13, { duration: 1 });
+        }
     }
 
     function refreshUI() {
@@ -616,26 +800,48 @@ function updateCamera(node, isOnline, logData) {
         updateBatteryBadge("huluBatteryBadge", latestHuluLog);
         updateBatteryBadge("hilirBatteryBadge", latestHilirLog);
 
+        updateNodeLastUpdate("huluLastUpdate", latestHuluLog);
+        updateNodeLastUpdate("hilirLastUpdate", latestHilirLog);
+
         updateStatusBadge(huluStatus, isHuluOnline, latestHuluLog);
         updateStatusBadge(hilirStatus, isHilirOnline, latestHilirLog);
 
-        updateCamera("hulu", isHuluOnline, latestHuluLog);
-        updateCamera("hilir", isHilirOnline, latestHilirLog);
+        updateCamera("hulu", latestHuluLog);
+        updateCamera("hilir", latestHilirLog);
 
         updateLastUpdateText();
-        renderHistoryChart(huluHistory);
+        renderHistoryChart(huluHistory, hilirHistory);
     }
 
     // URL endpoint otomatis menyesuaikan status login staf vs publik
     const monitoringDataUrl = "{{ $isStaffLoggedIn ? route('monitoring.data') : route('public.monitoring.data') }}";
 
-    async function fetchMonitoringData() {
+    function selectLocationNode(nodeId, site, region) {
+        selectedNodeId = nodeId || "";
+        selectedSite = site || "";
+        selectedRegion = region || "";
+
+        if (activeAbortController) {
+            activeAbortController.abort();
+            fetching = false;
+        }
+
+        fetchMonitoringData(true);
+    }
+
+    async function fetchMonitoringData(isLocationSwitch = false) {
         if (fetching) return;
         fetching = true;
         const controller = new AbortController();
+        activeAbortController = controller;
         const timeout = setTimeout(() => controller.abort(), 8000);
         try {
-            const response = await fetch(monitoringDataUrl, {
+            const url = new URL(monitoringDataUrl, window.location.origin);
+            if (selectedNodeId) url.searchParams.set("node_id", selectedNodeId);
+            if (selectedSite) url.searchParams.set("site", selectedSite);
+            if (selectedRegion) url.searchParams.set("region", selectedRegion);
+
+            const response = await fetch(url.toString(), {
                 cache: "no-store",
                 signal: controller.signal,
                 headers: { "Accept": "application/json", "X-Requested-With": "XMLHttpRequest" }
@@ -643,25 +849,38 @@ function updateCamera(node, isOnline, logData) {
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const data = await response.json();
             if (!data || typeof data !== "object" || !("hulu" in data) || !("hilir" in data)) throw new Error("Invalid monitoring response");
+
+            if (data.nodeHulu !== undefined) nodeHuluData = data.nodeHulu;
+            if (data.nodeHilir !== undefined) nodeHilirData = data.nodeHilir;
             latestHuluLog = data.hulu;
             latestHilirLog = data.hilir;
             huluHistory = data.huluHistory ?? [];
+            hilirHistory = data.hilirHistory ?? [];
             huluDevice = data.huluStatus ?? null;
             hilirDevice = data.hilirStatus ?? null;
             backendError = false;
+
+            if (isLocationSwitch) {
+                syncSelectedLocationMetadata();
+            }
         } catch (error) {
-            backendError = true;
-            console.error("Gagal mengambil data monitoring:", error);
+            if (error.name !== "AbortError") {
+                backendError = true;
+                console.error("Gagal mengambil data monitoring:", error);
+            }
         } finally {
             clearTimeout(timeout);
+            if (activeAbortController === controller) {
+                activeAbortController = null;
+            }
             fetching = false;
             refreshUI();
         }
     }
 
     refreshUI();
-    fetchMonitoringData();
-    const pollingInterval = setInterval(fetchMonitoringData, 5000);
+    fetchMonitoringData(false);
+    const pollingInterval = setInterval(() => fetchMonitoringData(false), 5000);
 
     window.addEventListener("beforeunload", () => {
         clearInterval(pollingInterval);
@@ -670,6 +889,8 @@ function updateCamera(node, isOnline, logData) {
 
 <script>
     let leafletMap;
+    let huluMarker;
+    let hilirMarker;
 
     try {
         leafletMap = L.map("map").setView(huluCoords, 13);
@@ -686,13 +907,13 @@ function updateCamera(node, isOnline, logData) {
             ? `${nodeHilirData.REGION} (Site ${nodeHilirData.SITE ?? '-'})`
             : (nodeHilirData?.SITE ? `Site ${nodeHilirData.SITE}` : 'Node Hilir');
 
-        const huluMarker = L.circleMarker(huluCoords, {
+        huluMarker = L.circleMarker(huluCoords, {
             color: "#22c55e",
             radius: 8,
             fillOpacity: 0.8
         }).addTo(leafletMap).bindPopup(Object.assign(document.createElement("b"), {textContent: huluLabel}));
 
-        const hilirMarker = L.circleMarker(hilirCoords, {
+        hilirMarker = L.circleMarker(hilirCoords, {
             color: "#ef4444",
             radius: 8,
             fillOpacity: 0.8

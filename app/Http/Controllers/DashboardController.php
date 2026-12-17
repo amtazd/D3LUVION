@@ -24,9 +24,12 @@ class DashboardController extends Controller
     ) {
     }
 
-    public function monitoring()
+    public function monitoring(Request $request)
     {
-        $payload = $this->getPamulangSensorData();
+        $site    = trim((string) $request->query('site', ''));
+        $region  = trim((string) $request->query('region', ''));
+        $nodeId  = trim((string) $request->query('node_id', ''));
+        $payload = $this->getMonitoringSensorData($site, $region, $nodeId);
 
         return view('monitoring', [
             'latestHulu'     => $payload['hulu'],
@@ -40,84 +43,144 @@ class DashboardController extends Controller
         ]);
     }
 
-    public function monitoringData()
+    public function monitoringData(Request $request)
     {
-        return response()->json($this->getPamulangSensorData());
+        $site   = trim((string) $request->query('site', ''));
+        $region = trim((string) $request->query('region', ''));
+        $nodeId = trim((string) $request->query('node_id', ''));
+
+        return response()->json($this->getMonitoringSensorData($site, $region, $nodeId));
     }
 
-private function attachLatestPhoto(
-    ?object $record,
-    string $nodeId
-): void {
-    if ($record === null) {
-        return;
+    private function getLatestNodeRecordWithCamera(?string $nodeId): ?object
+    {
+        if (!$nodeId) {
+            return null;
+        }
+
+        $latest = DB::table(self::TABLE_MONITORING)
+            ->where('NODE_ID', $nodeId)
+            ->orderByRaw('"TIME_RAN" DESC NULLS LAST')
+            ->orderByDesc('IDM')
+            ->first();
+
+        if (!$latest) {
+            return null;
+        }
+
+        $photo = DB::table(self::TABLE_MONITORING)
+            ->where('NODE_ID', $nodeId)
+            ->whereNotNull('CAM_MONITOR')
+            ->whereRaw(
+                '"CAM_MONITOR" ~* ?',
+                ['^node_[^/]+/[0-9]{4}/[0-9]{2}/[0-9]{2}/[^/]+[.]jpg$']
+            )
+            ->orderByRaw('"TIME_RAN" DESC NULLS LAST')
+            ->orderByDesc('IDM')
+            ->first(['CAM_MONITOR', 'TIME_RAN']);
+
+        $latest->PHOTO_URL = $this->photoStorage
+            ->publicUrl($photo->CAM_MONITOR ?? null);
+
+        $latest->PHOTO_TIME_RAN = $photo->TIME_RAN ?? null;
+
+        if (empty(trim((string) ($latest->CAM_MONITOR ?? ''))) && $photo) {
+            $latest->CAM_MONITOR = $photo->CAM_MONITOR;
+        }
+
+        return $latest;
     }
 
-    $photo = DB::table(self::TABLE_MONITORING)
-        ->where('NODE_ID', $nodeId)
-        ->whereNotNull('CAM_MONITOR')
-        ->whereRaw(
-            '"CAM_MONITOR" ~* ?',
-            ['^node_[^/]+/[0-9]{4}/[0-9]{2}/[0-9]{2}/[^/]+[.]jpg$']
-        )
-        ->orderByRaw('"TIME_RAN" DESC NULLS LAST')
-        ->orderByDesc('IDM')
-        ->first(['CAM_MONITOR', 'TIME_RAN']);
-
-    $record->PHOTO_URL = $this->photoStorage
-        ->publicUrl($photo->CAM_MONITOR ?? null);
-
-    $record->PHOTO_TIME_RAN = $photo->TIME_RAN ?? null;
-}
-    private function getPamulangSensorData(): array
+    private function getMonitoringSensorData(string $site = '', string $region = '', string $nodeId = ''): array
     {
-        // 1. Ambil metadata koordinat & site dari LOCATIONS_DELUVION
-        $nodeHulu = DB::table(self::TABLE_LOCATIONS)
-            ->where('NODE_ID', self::HULU_NODE_ID)
-            ->first();
+        $nodeHulu  = null;
+        $nodeHilir = null;
 
-        $nodeHilir = DB::table(self::TABLE_LOCATIONS)
-            ->where('NODE_ID', self::HILIR_NODE_ID)
-            ->first();
+        // 1. Jika user memilih card di "Lokasi lain" (berdasarkan SITE, REGION, atau NODE_ID)
+        if ($site !== '' || $region !== '' || $nodeId !== '') {
+            $query = DB::table(self::TABLE_LOCATIONS)
+                ->orderByRaw('CAST("NODE_ID" AS INTEGER) ASC');
 
-        // Ambil lokasi lain selain Node 1 & Node 2
+            if ($site !== '') {
+                $query->whereRaw('LOWER(TRIM("SITE")) = ?', [strtolower($site)]);
+            } elseif ($region !== '') {
+                $query->whereRaw('LOWER(TRIM("REGION")) = ?', [strtolower($region)]);
+            } elseif ($nodeId !== '') {
+                $query->where('NODE_ID', $nodeId);
+            }
+
+            $matchedNodes = $query->get();
+
+            if ($matchedNodes->isNotEmpty()) {
+                // Pisahkan Hulu & Hilir berdasarkan kata kunci di REGION/SITE, atau urutan NODE_ID pertama & kedua
+                $nodeHulu = $matchedNodes->first(function ($n) {
+                    $label = strtolower((string) (($n->REGION ?? '') . ' ' . ($n->SITE ?? '')));
+                    return str_contains($label, 'hulu');
+                }) ?? $matchedNodes->first();
+
+                $nodeHilir = $matchedNodes->first(function ($n) use ($nodeHulu) {
+                    if ($nodeHulu && (string) $n->NODE_ID === (string) $nodeHulu->NODE_ID) {
+                        return false;
+                    }
+                    $label = strtolower((string) (($n->REGION ?? '') . ' ' . ($n->SITE ?? '')));
+                    return str_contains($label, 'hilir');
+                }) ?? $matchedNodes->first(function ($n) use ($nodeHulu) {
+                    return !$nodeHulu || (string) $n->NODE_ID !== (string) $nodeHulu->NODE_ID;
+                });
+            }
+        }
+
+        // 2. Fallback default awal ke Node 1 (Hulu) & Node 2 (Hilir)
+        if (!$nodeHulu && !$nodeHilir) {
+            $nodeHulu = DB::table(self::TABLE_LOCATIONS)
+                ->where('NODE_ID', self::HULU_NODE_ID)
+                ->first();
+
+            $nodeHilir = DB::table(self::TABLE_LOCATIONS)
+                ->where('NODE_ID', self::HILIR_NODE_ID)
+                ->first();
+        }
+
+        $huluNodeId  = $nodeHulu ? (string) $nodeHulu->NODE_ID : null;
+        $hilirNodeId = $nodeHilir ? (string) $nodeHilir->NODE_ID : null;
+
+        // Ambil semua lokasi dari LOCATIONS_DELUVION, distinct per SITE agar Hulu & Hilir tidak dobel di FE
         $otherLocations = DB::table(self::TABLE_LOCATIONS)
-            ->whereNotIn('NODE_ID', [self::HULU_NODE_ID, self::HILIR_NODE_ID])
-            ->orderBy('NODE_ID')
-            ->get();
-
-        // 2. Ambil data sensor terbaru Hulu (NODE_ID = '1') & Hilir (NODE_ID = '2')
-        $latestHulu = DB::table(self::TABLE_MONITORING)
-            ->where('NODE_ID', self::HULU_NODE_ID)
-            ->orderByRaw('"TIME_RAN" DESC NULLS LAST')
-            ->orderByDesc('IDM')
-            ->first();
-
-        $latestHilir = DB::table(self::TABLE_MONITORING)
-            ->where('NODE_ID', self::HILIR_NODE_ID)
-            ->orderByRaw('"TIME_RAN" DESC NULLS LAST')
-            ->orderByDesc('IDM')
-            ->first();
-
-        $this->attachLatestPhoto($latestHulu, self::HULU_NODE_ID);
-        $this->attachLatestPhoto($latestHilir, self::HILIR_NODE_ID);
-
-        // 3. Ambil 10 riwayat data terakhir Hulu untuk grafik prediksi
-        $huluHistory = DB::table(self::TABLE_MONITORING)
-            ->where('NODE_ID', self::HULU_NODE_ID)
-            ->orderByRaw('"TIME_RAN" DESC NULLS LAST')
-            ->orderByDesc('IDM')
-            ->limit(10)
+            ->orderByRaw('CAST("NODE_ID" AS INTEGER) ASC')
             ->get()
-            ->reverse()
+            ->unique(function ($row) {
+                $s = strtolower(trim((string) ($row->SITE ?? '')));
+                $r = strtolower(trim((string) ($row->REGION ?? '')));
+                return $s !== '' ? "site:{$s}" : ($r !== '' ? "region:{$r}" : "node:{$row->NODE_ID}");
+            })
             ->values();
 
+        // 3. Ambil data sensor & CAM_MONITOR terbaru Hulu & Hilir dari RECORDS_MONITORING_DELUVION
+        $latestHulu  = $this->getLatestNodeRecordWithCamera($huluNodeId);
+        $latestHilir = $this->getLatestNodeRecordWithCamera($hilirNodeId);
+
+        // 4. Ambil 10 riwayat data terakhir Hulu untuk grafik prediksi
+        $huluHistory = $huluNodeId
+            ? DB::table(self::TABLE_MONITORING)
+                ->where('NODE_ID', $huluNodeId)
+                ->orderByRaw('"TIME_RAN" DESC NULLS LAST')
+                ->orderByDesc('IDM')
+                ->limit(10)
+                ->get()
+                ->reverse()
+                ->values()
+            : collect();
+
+        // 5. Ambil status DeviceAvailabilityService sesuai NODE_ID aktif (Hulu & Hilir)
         $statuses = $this->deviceAvailability->getAllStatuses();
 
-        $huluStatus = $statuses->get(self::HULU_NODE_ID)
-            ?? $this->deviceAvailability->formatStatus(self::HULU_NODE_ID, null);
-        $hilirStatus = $statuses->get(self::HILIR_NODE_ID)
-            ?? $this->deviceAvailability->formatStatus(self::HILIR_NODE_ID, null);
+        $huluStatus = $huluNodeId
+            ? ($statuses->get($huluNodeId) ?? $this->deviceAvailability->formatStatus($huluNodeId, null))
+            : null;
+
+        $hilirStatus = $hilirNodeId
+            ? ($statuses->get($hilirNodeId) ?? $this->deviceAvailability->formatStatus($hilirNodeId, null))
+            : null;
 
         return [
             'hulu'           => $latestHulu,
@@ -153,34 +216,30 @@ private function attachLatestPhoto(
         $nodes = $locations->map(function ($loc) use ($statuses) {
             $nodeId = (string) $loc->NODE_ID;
 
-            $latestLog = DB::table(self::TABLE_MONITORING)
-                ->where('NODE_ID', $nodeId)
-                ->orderByRaw('"TIME_RAN" DESC NULLS LAST')
-                ->orderByDesc('IDM')
-                ->first();
+            $latestLog = $this->getLatestNodeRecordWithCamera($nodeId);
 
             $status = $statuses->get($nodeId)
                 ?? $this->deviceAvailability->formatStatus($nodeId, null);
 
             return [
-                'NODE_ID'         => $nodeId,
-                'SITE'            => $loc->SITE ?? null,
-                'REGION'          => $loc->REGION ?? null,
-                'LATITUDE'        => $loc->LATITUDE ?? null,
-                'LONGITUDE'       => $loc->LONGITUDE ?? null,
-                'IDM'             => $latestLog->IDM ?? null,
-                'TIME_RAB'        => $latestLog->TIME_RAB ?? null,
-                'TIME_RAN'        => $latestLog->TIME_RAN ?? null,
-                'TIME_STE'        => $latestLog->TIME_STE ?? null,
-                'WATER_LEVEL'     => $latestLog->WATER_LEVEL ?? null,
-                'WATER_FLOW'      => $latestLog->WATER_FLOW ?? null,
-                'RAIN_OMBROMETER' => $latestLog->RAIN_OMBROMETER ?? null,
-                'WIND_ANEMOMETER' => $latestLog->WIND_ANEMOMETER ?? null,
-                'WATER_STATUS'    => $latestLog->WATER_STATUS ?? null,
-                'SIRINE_STATUS'   => isset($latestLog->SIRINE_STATUS) ? (bool) $latestLog->SIRINE_STATUS : null,
-                'CAM_MONITOR'     => $latestLog->CAM_MONITOR ?? null,
-                'SYNC_STATUS'     => $latestLog->SYNC_STATUS ?? null,
-                'BATTERY'         => $latestLog->BATTERY ?? null,
+                'NODE_ID'           => $nodeId,
+                'SITE'              => $loc->SITE ?? null,
+                'REGION'            => $loc->REGION ?? null,
+                'LATITUDE'          => $loc->LATITUDE ?? null,
+                'LONGITUDE'         => $loc->LONGITUDE ?? null,
+                'IDM'               => $latestLog->IDM ?? null,
+                'TIME_RAB'          => $latestLog->TIME_RAB ?? null,
+                'TIME_RAN'          => $latestLog->TIME_RAN ?? null,
+                'TIME_STE'          => $latestLog->TIME_STE ?? null,
+                'WATER_LEVEL'       => $latestLog->WATER_LEVEL ?? null,
+                'WATER_FLOW'        => $latestLog->WATER_FLOW ?? null,
+                'RAIN_OMBROMETER'   => $latestLog->RAIN_OMBROMETER ?? null,
+                'WIND_ANEMOMETER'   => $latestLog->WIND_ANEMOMETER ?? null,
+                'WATER_STATUS'      => $latestLog->WATER_STATUS ?? null,
+                'SIRINE_STATUS'     => isset($latestLog->SIRINE_STATUS) ? (bool) $latestLog->SIRINE_STATUS : null,
+                'CAM_MONITOR'       => $latestLog->CAM_MONITOR ?? null,
+                'SYNC_STATUS'       => $latestLog->SYNC_STATUS ?? null,
+                'BATTERY'           => $latestLog->BATTERY ?? null,
                 'DEVICE_STATUS'     => $status['DEVICE_STATUS'],
                 'LAST_SEEN'         => $status['LAST_SEEN'],
                 'SENSOR_ACTIVE'     => $status['SENSOR_ACTIVE'],
@@ -363,7 +422,7 @@ private function attachLatestPhoto(
         $sensorLogs = DB::table(self::TABLE_MONITORING)
             ->orderByDesc('TIME_RAN')
             ->orderByDesc('IDM')
-            ->limit(200)
+            ->limit(500)
             ->get();
 
         $sensorLogs->each(function ($row) {
@@ -391,7 +450,7 @@ private function attachLatestPhoto(
                     self::TABLE_USERS . '.USER_ROLE',
                 ])
                 ->orderByDesc(self::TABLE_AUDIT . '.ID_AUDIT')
-                ->limit(200)
+                ->limit(50)
                 ->get();
         } catch (\Throwable $e) {
             $webLogs = collect();

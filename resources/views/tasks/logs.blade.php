@@ -89,7 +89,7 @@
 
     .logs-table {
         width: 100%;
-        min-width: 900px;
+        min-width: 940px;
         border-collapse: collapse;
         font-size: 14px;
     }
@@ -115,6 +115,66 @@
 
     .logs-table td {
         color: #1e293b;
+    }
+
+    .logs-pagination {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+        margin-top: 16px;
+        padding: 10px 14px;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+    }
+
+    .logs-pagination-info {
+        font-size: 13px;
+        color: #475569;
+        font-weight: 600;
+    }
+
+    .logs-pagination-controls {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+    }
+
+    .page-nav-btn {
+        min-width: 34px;
+        height: 34px;
+        padding: 0 10px;
+        border-radius: 8px;
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        color: #334155;
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition: all 0.15s ease;
+    }
+
+    .page-nav-btn:hover:not(:disabled) {
+        border-color: var(--primary-blue);
+        color: var(--primary-blue);
+        background: #eff6ff;
+    }
+
+    .page-nav-btn.active {
+        background: var(--primary-blue);
+        border-color: var(--primary-blue);
+        color: #ffffff;
+    }
+
+    .page-nav-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
     }
 
     .activity-list {
@@ -300,7 +360,7 @@
     <div id="sensorLogs" class="logs-pane">
         <div class="logs-toolbar">
             <p class="logs-description">
-                Riwayat pembacaan sensor ketinggian air, arus, curah hujan, dan angin.
+                Riwayat pembacaan sensor ketinggian air, arus, curah hujan, dan angin (maks. 500 data terakhir).
             </p>
 
             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
@@ -397,6 +457,10 @@
     const sensorNodeFilter = document.getElementById("sensorNodeFilter");
     const sensorStatusFilter = document.getElementById("sensorStatusFilter");
     const imageNodeFilter = document.getElementById("imageNodeFilter");
+
+    const SENSOR_MAX_ROWS = 500;
+    const SENSOR_PER_PAGE = 100;
+    let sensorCurrentPage = 1;
 
     let webLogs = [];
     let sensorLogs = [];
@@ -669,6 +733,11 @@
         webLogsContainer.innerHTML = html;
     }
 
+    window.goToSensorPage = function(page) {
+        sensorCurrentPage = page;
+        renderSensorLogs();
+    };
+
     function renderSensorLogs() {
         if (!sensorLogsContainer) return;
 
@@ -685,7 +754,10 @@
             rows = rows.filter(row => row.water_status === selectedStatus);
         }
 
-        if (rows.length === 0) {
+        // Ambil maksimal 500 data terakhir
+        const cappedRows = rows.slice(0, SENSOR_MAX_ROWS);
+
+        if (cappedRows.length === 0) {
             sensorLogsContainer.innerHTML = `
                 <div class="empty-box">
                     <i class="fas fa-filter" style="font-size: 28px; margin-bottom: 12px;"></i>
@@ -695,11 +767,26 @@
             return;
         }
 
+        const totalRows = cappedRows.length;
+        const totalPages = Math.max(1, Math.ceil(totalRows / SENSOR_PER_PAGE));
+
+        if (sensorCurrentPage > totalPages) {
+            sensorCurrentPage = totalPages;
+        }
+        if (sensorCurrentPage < 1) {
+            sensorCurrentPage = 1;
+        }
+
+        const startIndex = (sensorCurrentPage - 1) * SENSOR_PER_PAGE;
+        const endIndex = Math.min(startIndex + SENSOR_PER_PAGE, totalRows);
+        const pageRows = cappedRows.slice(startIndex, endIndex);
+
         let html = `
             <div class="logs-table-wrapper">
                 <table class="logs-table">
                     <thead>
                         <tr>
+                            <th style="width: 60px;">No</th>
                             <th>Waktu</th>
                             <th>Node</th>
                             <th>Lokasi</th>
@@ -713,11 +800,13 @@
                     <tbody>
         `;
 
-        rows.slice(0, 100).forEach((row) => {
+        pageRows.forEach((row, index) => {
             const style = getStatusStyle(row.water_status);
+            const rowNumber = startIndex + index + 1;
 
             html += `
                 <tr>
+                    <td><strong>${rowNumber}</strong></td>
                     <td>${escapeHtml(row.waktu)}</td>
                     <td><strong>${escapeHtml(row.node)}</strong></td>
                     <td>${escapeHtml(row.penempatan)}</td>
@@ -738,6 +827,45 @@
         html += `
                     </tbody>
                 </table>
+            </div>
+        `;
+
+        let pageButtons = "";
+        for (let p = 1; p <= totalPages; p++) {
+            pageButtons += `
+                <button type="button"
+                        class="page-nav-btn ${p === sensorCurrentPage ? 'active' : ''}"
+                        onclick="goToSensorPage(${p})">
+                    ${p}
+                </button>
+            `;
+        }
+
+        html += `
+            <div class="logs-pagination">
+                <div class="logs-pagination-info">
+                    Menampilkan ${startIndex + 1}–${endIndex} dari ${totalRows} data terakhir (Halaman ${sensorCurrentPage} dari ${totalPages})
+                </div>
+
+                <div class="logs-pagination-controls">
+                    <button type="button"
+                            class="page-nav-btn"
+                            ${sensorCurrentPage <= 1 ? 'disabled' : ''}
+                            onclick="goToSensorPage(${sensorCurrentPage - 1})"
+                            title="Halaman Sebelumnya">
+                        <i class="fas fa-chevron-left"></i>
+                    </button>
+
+                    ${pageButtons}
+
+                    <button type="button"
+                            class="page-nav-btn"
+                            ${sensorCurrentPage >= totalPages ? 'disabled' : ''}
+                            onclick="goToSensorPage(${sensorCurrentPage + 1})"
+                            title="Halaman Berikutnya">
+                        <i class="fas fa-chevron-right"></i>
+                    </button>
+                </div>
             </div>
         `;
 
@@ -851,11 +979,17 @@
     }
 
     if (sensorNodeFilter) {
-        sensorNodeFilter.addEventListener("change", renderSensorLogs);
+        sensorNodeFilter.addEventListener("change", () => {
+            sensorCurrentPage = 1;
+            renderSensorLogs();
+        });
     }
 
     if (sensorStatusFilter) {
-        sensorStatusFilter.addEventListener("change", renderSensorLogs);
+        sensorStatusFilter.addEventListener("change", () => {
+            sensorCurrentPage = 1;
+            renderSensorLogs();
+        });
     }
 
     if (imageNodeFilter) {
@@ -889,14 +1023,15 @@
         }
 
         if (window.activeLogTab === "sensorLogs") {
-            rows = sensorLogs;
+            rows = sensorLogs.slice(0, SENSOR_MAX_ROWS);
             filename = `log_sensor_${Date.now()}.csv`;
-            header = "Waktu;Node;Node ID;Lokasi;Ketinggian;Arus;Curah Hujan;Angin;Status\n";
+            header = "No;Waktu;Node;Node ID;Lokasi;Ketinggian;Arus;Curah Hujan;Angin;Status\n";
 
             let csv = "\uFEFF" + header;
 
-            rows.forEach((row) => {
+            rows.forEach((row, index) => {
                 csv += [
+                    safeCsv(index + 1),
                     safeCsv(row.waktu),
                     safeCsv(row.node),
                     safeCsv(row.node_id),
