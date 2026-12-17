@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\DeviceAvailabilityService;
+use App\Services\PhotoStorageService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -18,7 +19,8 @@ class DashboardController extends Controller
     private const HILIR_NODE_ID    = '2';
 
     public function __construct(
-        private readonly DeviceAvailabilityService $deviceAvailability
+        private readonly DeviceAvailabilityService $deviceAvailability,
+        private readonly PhotoStorageService $photoStorage
     ) {
     }
 
@@ -43,6 +45,30 @@ class DashboardController extends Controller
         return response()->json($this->getPamulangSensorData());
     }
 
+private function attachLatestPhoto(
+    ?object $record,
+    string $nodeId
+): void {
+    if ($record === null) {
+        return;
+    }
+
+    $photo = DB::table(self::TABLE_MONITORING)
+        ->where('NODE_ID', $nodeId)
+        ->whereNotNull('CAM_MONITOR')
+        ->whereRaw(
+            '"CAM_MONITOR" ~* ?',
+            ['^node_[^/]+/[0-9]{4}/[0-9]{2}/[0-9]{2}/[^/]+[.]jpg$']
+        )
+        ->orderByRaw('"TIME_RAN" DESC NULLS LAST')
+        ->orderByDesc('IDM')
+        ->first(['CAM_MONITOR', 'TIME_RAN']);
+
+    $record->PHOTO_URL = $this->photoStorage
+        ->publicUrl($photo->CAM_MONITOR ?? null);
+
+    $record->PHOTO_TIME_RAN = $photo->TIME_RAN ?? null;
+}
     private function getPamulangSensorData(): array
     {
         // 1. Ambil metadata koordinat & site dari LOCATIONS_DELUVION
@@ -72,6 +98,9 @@ class DashboardController extends Controller
             ->orderByRaw('"TIME_RAN" DESC NULLS LAST')
             ->orderByDesc('IDM')
             ->first();
+
+        $this->attachLatestPhoto($latestHulu, self::HULU_NODE_ID);
+        $this->attachLatestPhoto($latestHilir, self::HILIR_NODE_ID);
 
         // 3. Ambil 10 riwayat data terakhir Hulu untuk grafik prediksi
         $huluHistory = DB::table(self::TABLE_MONITORING)
@@ -332,9 +361,14 @@ class DashboardController extends Controller
 
         // 1. Ambil riwayat sensor & kamera dari RECORDS_MONITORING_DELUVION
         $sensorLogs = DB::table(self::TABLE_MONITORING)
+            ->orderByDesc('TIME_RAN')
             ->orderByDesc('IDM')
             ->limit(200)
             ->get();
+
+        $sensorLogs->each(function ($row) {
+            $row->PHOTO_URL = $this->photoStorage->publicUrl($row->CAM_MONITOR ?? null);
+        });
 
         // 2. Ambil riwayat aktivitas admin dari AUDIT_TRAIL_DELUVION + nama admin dari USER_ACCESS
         $webLogs = collect();

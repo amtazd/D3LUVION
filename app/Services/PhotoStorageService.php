@@ -64,6 +64,43 @@ class PhotoStorageService
             .$bucket.'/'.$encodedPath;
     }
 
+    // Generate a public URL for displaying photos
+    // on the monitoring dashboard and image logs.
+    // Ignore legacy values that are not photo paths.
+
+    public function publicUrl(?string $path): ?string
+    {
+        if (
+            $path === null ||
+            !preg_match(
+                '~^node_[^/]+/\d{4}/\d{2}/\d{2}/[^/]+\.jpg$~iD',
+                $path
+            )
+        ) {
+            return null;
+        }
+
+        $url = rtrim(
+            (string) config('deluvion_storage.url'),
+            '/'
+        );
+
+        $bucket = rawurlencode(
+            (string) config('deluvion_storage.bucket')
+        );
+
+        $encodedPath = implode(
+            '/',
+            array_map(
+                'rawurlencode',
+                explode('/', $path)
+            )
+        );
+
+        return $url.'/storage/v1/object/public/'
+            .$bucket.'/'.$encodedPath;
+    }
+
     public function upload(
         string $path,
         string $contents,

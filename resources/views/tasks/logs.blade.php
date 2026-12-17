@@ -405,7 +405,9 @@
 
     function normalizeIsoString(value) {
         const raw = String(value).trim().replace(" ", "T");
-        const normalized = raw.replace(/(\.\d{3})\d+/, "$1");
+        const normalized = raw
+            .replace(/(\.\d{3})\d+/, "$1")
+            .replace(/(T.*[+-]\d{2})$/, "$1:00");
         return /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized)
             ? normalized : normalized + "Z";
     }
@@ -595,7 +597,7 @@
             ombrometer: row.RAIN_OMBROMETER ?? "-",
             anemometer: row.WIND_ANEMOMETER ?? "-",
             water_status: status,
-            image_url: row.CAM_MONITOR || ""
+            image_url: row.PHOTO_URL || ""
         };
     }
 

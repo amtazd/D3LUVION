@@ -418,7 +418,10 @@ function parseLogTime(value) {
         if (!value) return null;
 
         if (typeof value === "string") {
-            let timestamp = value.trim().replace(" ", "T");
+            let timestamp = value.trim()
+                .replace(" ", "T")
+                .replace(/(\.\d{3})\d+/, "$1")
+                .replace(/(T.*[+-]\d{2})$/, "$1:00");
 
             if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(timestamp)) {
                 timestamp += "Z";
@@ -522,27 +525,37 @@ function parseLogTime(value) {
         note.textContent = `Sensor: ${label}`;
     }
 
-    function updateCamera(node, isOnline, logData) {
-        const stream = document.getElementById(node === "hulu" ? "streamHulu" : "streamHilir");
-        const placeholder = document.getElementById(node === "hulu" ? "placeholderHulu" : "placeholderHilir");
+function updateCamera(node, isOnline, logData) {
+    const stream = document.getElementById(node === "hulu" ? "streamHulu" : "streamHilir");
+    const placeholder = document.getElementById(node === "hulu" ? "placeholderHulu" : "placeholderHilir");
 
-        if (!stream || !placeholder) return;
+    if (!stream || !placeholder) return;
 
-        const cameraUrl = logData && logData.CAM_MONITOR ? logData.CAM_MONITOR : "";
+    const cameraUrl = logData?.PHOTO_URL || "";
 
-        if (isOnline && /^https:\/\//i.test(cameraUrl)) {
-            if (stream.src !== cameraUrl) {
-                stream.src = cameraUrl;
-            }
+    if (/^https:\/\//i.test(cameraUrl)) {
+        stream.onload = function () {
             stream.style.display = "block";
             placeholder.style.display = "none";
-        } else {
-            stream.removeAttribute("src");
+        };
+
+        stream.onerror = function () {
             stream.style.display = "none";
             placeholder.style.display = "block";
-        }
-    }
+        };
 
+        if (stream.getAttribute("src") !== cameraUrl) {
+            stream.src = cameraUrl;
+        } else if (stream.complete && stream.naturalWidth > 0) {
+            stream.style.display = "block";
+            placeholder.style.display = "none";
+        }
+    } else {
+        stream.removeAttribute("src");
+        stream.style.display = "none";
+        placeholder.style.display = "block";
+    }
+}
     function updateLastUpdateText() {
         const lastUpdateEl = document.getElementById("lastUpdateText");
         if (!lastUpdateEl) return;

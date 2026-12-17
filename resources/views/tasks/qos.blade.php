@@ -427,7 +427,9 @@
         if (!value) return 0;
 
         if (typeof value === "string") {
-            const parsedStr = new Date(value.replace(" ", "T")).getTime();
+            const parsedStr = new Date(value.replace(" ", "T")
+                .replace(/(\.\d{3})\d+/, "$1")
+                .replace(/(T.*[+-]\d{2})$/, "$1:00")).getTime();
             return Number.isFinite(parsedStr) ? parsedStr : 0;
         }
 
@@ -440,7 +442,9 @@
 
         let dateObject = null;
         if (typeof value === "string") {
-            const parsed = new Date(value.replace(" ", "T"));
+            const parsed = new Date(value.replace(" ", "T")
+                .replace(/(\.\d{3})\d+/, "$1")
+                .replace(/(T.*[+-]\d{2})$/, "$1:00"));
             if (!Number.isNaN(parsed.getTime())) {
                 dateObject = parsed;
             }
@@ -456,6 +460,7 @@
         }
 
         return dateObject.toLocaleString("id-ID", {
+            timeZone: "Asia/Jakarta",
             day: "2-digit",
             month: "short",
             year: "numeric",
