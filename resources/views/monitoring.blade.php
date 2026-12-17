@@ -1,6 +1,6 @@
 @extends('layouts.app')
 
-@section('title', $nodeHilir->REGION ?? 'BPI PAMULANG')
+@section('title', $nodeHilir->REGION ?? $nodeHulu->REGION ?? 'Monitoring Sensor')
 
 @section('content')
 @php
@@ -74,6 +74,15 @@
         margin-top: 6px;
     }
 
+    .node-last-update {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 11px;
+        opacity: 0.88;
+        margin-top: 6px;
+    }
+
     .battery-chip {
         display: inline-flex;
         align-items: center;
@@ -116,11 +125,14 @@
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 8px;">
             <div class="status-card interactive-card">
                 <div>
-                    <h2 id="huluRegionTitle">{{ $nodeHulu->REGION ?? 'Setu Pamulang' }}</h2>
+                    <h2 id="huluRegionTitle">{{ $nodeHulu->REGION ?? 'Node Hulu' }}</h2>
                     <p id="huluSiteSubtitle">Hulu{{ isset($nodeHulu->SITE) ? ' • Site ' . $nodeHulu->SITE : '' }}</p>
                     <div class="status-meta-row">
                         <div class="online-badge" id="huluOnlineBadge">🟡 MEMUAT</div>
                         <span class="battery-chip" id="huluBatteryBadge"><i class="fas fa-battery-half"></i> --%</span>
+                    </div>
+                    <div class="node-last-update" id="huluLastUpdate">
+                        <i class="fas fa-clock"></i> Update: --
                     </div>
                 </div>
                 <div class="status-badge" id="huluStatus">MENUNGGU</div>
@@ -128,11 +140,14 @@
 
             <div class="status-card interactive-card">
                 <div>
-                    <h2 id="hilirRegionTitle">{{ $nodeHilir->REGION ?? 'BPI PAMULANG' }}</h2>
+                    <h2 id="hilirRegionTitle">{{ $nodeHilir->REGION ?? 'Node Hilir' }}</h2>
                     <p id="hilirSiteSubtitle">Hilir{{ isset($nodeHilir->SITE) ? ' • Site ' . $nodeHilir->SITE : '' }}</p>
                     <div class="status-meta-row">
                         <div class="online-badge" id="hilirOnlineBadge">🟡 MEMUAT</div>
                         <span class="battery-chip" id="hilirBatteryBadge"><i class="fas fa-battery-half"></i> --%</span>
+                    </div>
+                    <div class="node-last-update" id="hilirLastUpdate">
+                        <i class="fas fa-clock"></i> Update: --
                     </div>
                 </div>
                 <div class="status-badge" id="hilirStatus">MENUNGGU</div>
@@ -240,9 +255,9 @@
                 </div>
             </div>
 
-            <!-- Kanan: Prediksi Kenaikan Air Chart -->
+            <!-- Kanan: Grafik Ketinggian Air 2 Node (Hulu & Hilir) -->
             <div class="chart-card interactive-card" style="margin: 0; min-height: 200px;">
-                <div class="section-title" style="margin-bottom: 0;">Prediksi Kenaikan Air (Hulu)</div>
+                <div class="section-title" style="margin-bottom: 0;">Grafik Ketinggian Air (Hulu & Hilir)</div>
 
                 <div style="display: flex; gap: 16px; align-items: center; flex-wrap: wrap;">
                     <span id="lastUpdateText" style="font-size: 13px; color: var(--text-secondary); background: white; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--border-color);">
@@ -250,13 +265,15 @@
                     </span>
 
                     <div class="status-legend" style="margin: 0;">
+                        <span><span style="display:inline-block; width:10px; height:10px; background:#2563eb; border-radius:50%;"></span> Hulu </span>
+                        <span><span style="display:inline-block; width:10px; height:10px; background:#10b981; border-radius:50%;"></span> Hilir </span>
                         <span><span style="display:inline-block; width:10px; height:10px; background:#22c55e; border:1px solid #16a34a;"></span> Aman </span>
                         <span><span style="display:inline-block; width:10px; height:10px; background:#eab308; border:1px solid #ca8a04;"></span> Siaga </span>
                         <span><span style="display:inline-block; width:10px; height:10px; background:#ef4444; border:1px solid #dc2626;"></span> Darurat </span>
                     </div>
                 </div>
 
-                <div style="position: relative; height: 150px; width: 100%;">
+                <div style="position: relative; height: 165px; width: 100%; margin-top: 8px;">
                     <canvas id="predictionChart"></canvas>
                 </div>
             </div>
@@ -351,6 +368,7 @@
     let fetching = false;
     let activeAbortController = null;
     let huluHistory = @json($huluHistory ?? []);
+    let hilirHistory = @json($hilirHistory ?? []);
     let nodeHuluData = @json($nodeHulu ?? null);
     let nodeHilirData = @json($nodeHilir ?? null);
 
@@ -377,28 +395,52 @@
             type: "line",
             data: {
                 labels: [],
-                datasets: [{
-                    label: "Tinggi Air Hulu (cm)",
-                    data: [],
-                    borderColor: "#2563eb",
-                    backgroundColor: "rgba(37, 99, 235, 0.1)",
-                    borderWidth: 2,
-                    fill: true,
-                    tension: 0.4,
-                    pointBackgroundColor: "#2563eb",
-                    pointBorderColor: "#fff",
-                }]
+                datasets: [
+                    {
+                        label: "Hulu (cm)",
+                        data: [],
+                        borderColor: "#2563eb",
+                        backgroundColor: "rgba(37, 99, 235, 0.12)",
+                        borderWidth: 2,
+                        fill: true,
+                        tension: 0.35,
+                        spanGaps: true,
+                        pointRadius: 3,
+                        pointBackgroundColor: "#2563eb",
+                        pointBorderColor: "#fff",
+                    },
+                    {
+                        label: "Hilir (cm)",
+                        data: [],
+                        borderColor: "#10b981",
+                        backgroundColor: "rgba(16, 185, 129, 0.12)",
+                        borderWidth: 2,
+                        fill: true,
+                        tension: 0.35,
+                        spanGaps: true,
+                        pointRadius: 3,
+                        pointBackgroundColor: "#10b981",
+                        pointBorderColor: "#fff",
+                    }
+                ]
             },
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
+                interaction: {
+                    mode: "index",
+                    intersect: false
+                },
                 scales: {
                     y: {
                         beginAtZero: true,
-                        max: 200,
+                        suggestedMax: 150,
                         grid: {
                             borderDash: [2, 4],
                             color: "#e5e7eb"
+                        },
+                        ticks: {
+                            callback: (val) => `${val} cm`
                         }
                     },
                     x: {
@@ -409,7 +451,23 @@
                 },
                 plugins: {
                     legend: {
-                        display: false
+                        display: true,
+                        position: "top",
+                        labels: {
+                            boxWidth: 12,
+                            font: {
+                                size: 11,
+                                weight: "600"
+                            }
+                        }
+                    },
+                    tooltip: {
+                        callbacks: {
+                            label: (context) => {
+                                const val = context.parsed.y;
+                                return `${context.dataset.label}: ${val !== null ? val + " cm" : "--"}`;
+                            }
+                        }
                     }
                 }
             }
@@ -425,8 +483,11 @@
         try {
             if (!value) return null;
 
-            if (typeof value === "string") {
-                let timestamp = value.trim().replace(" ", "T");
+        if (typeof value === "string") {
+            let timestamp = value.trim()
+                .replace(" ", "T")
+                .replace(/(\.\d{3})\d+/, "$1")
+                .replace(/(T.*[+-]\d{2})$/, "$1:00");
 
                 if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(timestamp)) {
                     timestamp += "Z";
@@ -439,6 +500,23 @@
         } catch (error) {
             return null;
         }
+    }
+
+    function formatWibTimestamp(rawValue) {
+        const parsed = parseLogTime(rawValue);
+        if (!parsed || Number.isNaN(parsed.getTime())) {
+            return rawValue ? String(rawValue) : "--";
+        }
+
+        return parsed.toLocaleString("id-ID", {
+            timeZone: "Asia/Jakarta",
+            day: "2-digit",
+            month: "short",
+            year: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit"
+        }) + " WIB";
     }
 
     function isDeviceOnline(device) {
@@ -508,6 +586,19 @@
         badge.innerHTML = `<i class="fas ${icon}"></i> ${pct}%`;
     }
 
+    function updateNodeLastUpdate(elementId, logData) {
+        const el = document.getElementById(elementId);
+        if (!el) return;
+
+        const rawTimeRan = logData?.TIME_RAN ?? null;
+        if (!rawTimeRan) {
+            el.innerHTML = `<i class="fas fa-clock"></i> Update: --`;
+            return;
+        }
+
+        el.innerHTML = `<i class="fas fa-clock"></i> Update: ${formatWibTimestamp(rawTimeRan)}`;
+    }
+
     function setSensorValue(element, value, unit, device, field) {
         if (!element) return;
         const diagnostic = backendError || !device
@@ -531,74 +622,118 @@
         note.textContent = `Sensor: ${label}`;
     }
 
-    function updateCamera(node, logData) {
-        const stream = document.getElementById(node === "hulu" ? "streamHulu" : "streamHilir");
-        const placeholder = document.getElementById(node === "hulu" ? "placeholderHulu" : "placeholderHilir");
+function updateCamera(node, logData) {
+    const stream = document.getElementById(node === "hulu" ? "streamHulu" : "streamHilir");
+    const placeholder = document.getElementById(node === "hulu" ? "placeholderHulu" : "placeholderHilir");
 
-        if (!stream || !placeholder) return;
+    if (!stream || !placeholder) return;
 
-        const rawUrl = logData?.CAM_MONITOR ?? logData?.cam_monitor ?? "";
-        const cameraUrl = String(rawUrl).trim();
+    const cameraUrl = logData?.PHOTO_URL || "";
 
-        if (/^https?:\/\//i.test(cameraUrl)) {
-            stream.onerror = () => {
-                stream.style.display = "none";
-                placeholder.style.display = "block";
-            };
-            stream.onload = () => {
-                stream.style.display = "block";
-                placeholder.style.display = "none";
-            };
-
-            if (stream.getAttribute("src") !== cameraUrl) {
-                stream.setAttribute("src", cameraUrl);
-            }
+    if (/^https:\/\//i.test(cameraUrl)) {
+        stream.onload = function () {
             stream.style.display = "block";
             placeholder.style.display = "none";
-        } else {
-            stream.removeAttribute("src");
+        };
+
+        stream.onerror = function () {
             stream.style.display = "none";
             placeholder.style.display = "block";
-        }
-    }
+        };
 
+        if (stream.getAttribute("src") !== cameraUrl) {
+            stream.src = cameraUrl;
+        } else if (stream.complete && stream.naturalWidth > 0) {
+            stream.style.display = "block";
+            placeholder.style.display = "none";
+        }
+    } else {
+        stream.removeAttribute("src");
+        stream.style.display = "none";
+        placeholder.style.display = "block";
+    }
+}
     function updateLastUpdateText() {
         const lastUpdateEl = document.getElementById("lastUpdateText");
         if (!lastUpdateEl) return;
 
-        const logDate = [latestHuluLog, latestHilirLog]
-            .map(log => parseLogTime(getRawLogTimestamp(log)))
-            .filter(date => date && Number.isFinite(date.getTime()))
-            .sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
+        const latestRaw = [latestHuluLog?.TIME_RAN, latestHilirLog?.TIME_RAN]
+            .filter(Boolean)
+            .map(raw => ({ raw, date: parseLogTime(raw) }))
+            .filter(item => item.date && Number.isFinite(item.date.getTime()))
+            .sort((a, b) => b.date.getTime() - a.date.getTime())[0] ?? null;
 
-        if (logDate && !Number.isNaN(logDate.getTime())) {
-            lastUpdateEl.innerHTML = `<i class="fas fa-clock"></i> Data Sensor Terakhir: ${logDate.toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })}`;
+        if (latestRaw) {
+            lastUpdateEl.innerHTML = `<i class="fas fa-clock"></i> Data Sensor Terakhir: ${formatWibTimestamp(latestRaw.raw)}`;
         } else {
             lastUpdateEl.innerHTML = `<i class="fas fa-clock"></i> Belum ada data`;
         }
     }
 
-    function renderHistoryChart(historyRows) {
+    function renderHistoryChart(huluRows, hilirRows) {
         if (!chart) return;
 
-        if (!Array.isArray(historyRows)) historyRows = [];
+        const safeHulu = Array.isArray(huluRows) ? huluRows : [];
+        const safeHilir = Array.isArray(hilirRows) ? hilirRows : [];
 
-        const labels = [];
-        const values = [];
+        // Gabungkan titik waktu unik dari Hulu & Hilir dalam urutan kronologis
+        const timelineMap = new Map();
 
-        historyRows.forEach((row) => {
-            if (row.WATER_LEVEL === undefined || row.WATER_LEVEL === null) return;
+        const formatAxisTime = (dateObj) => {
+            const wibStr = dateObj.toLocaleTimeString("id-ID", {
+                timeZone: "Asia/Jakarta",
+                hour: "2-digit",
+                minute: "2-digit",
+                hour12: false
+            });
+            return wibStr.replace(".", ":");
+        };
 
+        safeHulu.forEach((row) => {
+            if (row.WATER_LEVEL === undefined || row.WATER_LEVEL === null || row.WATER_LEVEL === "") return;
             const dateObj = parseLogTime(getRawLogTimestamp(row));
             if (!dateObj || !Number.isFinite(dateObj.getTime())) return;
-            const timeString = `${String(dateObj.getHours()).padStart(2, "0")}:${String(dateObj.getMinutes()).padStart(2, "0")}`;
 
-            labels.push(timeString);
-            values.push(Number(row.WATER_LEVEL));
+            const bucketKey = Math.floor(dateObj.getTime() / 60000);
+            const entry = timelineMap.get(bucketKey) || {
+                ts: dateObj.getTime(),
+                label: formatAxisTime(dateObj),
+                hulu: null,
+                hilir: null
+            };
+            entry.hulu = Number(row.WATER_LEVEL);
+            timelineMap.set(bucketKey, entry);
         });
 
-        chart.data.labels = labels;
-        chart.data.datasets[0].data = values;
+        safeHilir.forEach((row) => {
+            if (row.WATER_LEVEL === undefined || row.WATER_LEVEL === null || row.WATER_LEVEL === "") return;
+            const dateObj = parseLogTime(getRawLogTimestamp(row));
+            if (!dateObj || !Number.isFinite(dateObj.getTime())) return;
+
+            const bucketKey = Math.floor(dateObj.getTime() / 60000);
+            const entry = timelineMap.get(bucketKey) || {
+                ts: dateObj.getTime(),
+                label: formatAxisTime(dateObj),
+                hulu: null,
+                hilir: null
+            };
+            entry.hilir = Number(row.WATER_LEVEL);
+            timelineMap.set(bucketKey, entry);
+        });
+
+        const sortedPoints = Array.from(timelineMap.values())
+            .sort((a, b) => a.ts - b.ts)
+            .slice(-15);
+
+        chart.data.labels = sortedPoints.map(p => p.label);
+        chart.data.datasets[0].label = nodeHuluData?.REGION
+            ? `Hulu (${nodeHuluData.REGION})`
+            : "Hulu (cm)";
+        chart.data.datasets[1].label = nodeHilirData?.REGION
+            ? `Hilir (${nodeHilirData.REGION})`
+            : "Hilir (cm)";
+        chart.data.datasets[0].data = sortedPoints.map(p => p.hulu);
+        chart.data.datasets[1].data = sortedPoints.map(p => p.hilir);
         chart.update("none");
     }
 
@@ -665,6 +800,9 @@
         updateBatteryBadge("huluBatteryBadge", latestHuluLog);
         updateBatteryBadge("hilirBatteryBadge", latestHilirLog);
 
+        updateNodeLastUpdate("huluLastUpdate", latestHuluLog);
+        updateNodeLastUpdate("hilirLastUpdate", latestHilirLog);
+
         updateStatusBadge(huluStatus, isHuluOnline, latestHuluLog);
         updateStatusBadge(hilirStatus, isHilirOnline, latestHilirLog);
 
@@ -672,7 +810,7 @@
         updateCamera("hilir", latestHilirLog);
 
         updateLastUpdateText();
-        renderHistoryChart(huluHistory);
+        renderHistoryChart(huluHistory, hilirHistory);
     }
 
     // URL endpoint otomatis menyesuaikan status login staf vs publik
@@ -717,6 +855,7 @@
             latestHuluLog = data.hulu;
             latestHilirLog = data.hilir;
             huluHistory = data.huluHistory ?? [];
+            hilirHistory = data.hilirHistory ?? [];
             huluDevice = data.huluStatus ?? null;
             hilirDevice = data.hilirStatus ?? null;
             backendError = false;
